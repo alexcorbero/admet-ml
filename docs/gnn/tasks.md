@@ -110,7 +110,7 @@
 
 - [x] **T10.1** Cargar grafos y scaffold splits (revalidado tras el fix de identidad `row_id` y cache parcial).
 - [x] **T10.2** Ajustar normalizer con train.
-- [ ] **T10.3** Crear DataLoaders.
+- [x] **T10.3** Crear DataLoaders.
 - [ ] **T10.4** Fijar seeds/dispositivo.
 - [ ] **T10.5** Configurar Huber/MAE/MSE.
 - [ ] **T10.6** Implementar training loop con AdamW.
