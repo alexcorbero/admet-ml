@@ -382,6 +382,8 @@ Debe:
 8. aplicar early stopping por MAE;
 9. guardar best checkpoint y normalizer.
 
+El notebook ofrece `SMOKE_MODE` (por defecto `True`): en smoke ejecuta solo la primera seed, hasta dos grafos de train y de validation y una época; ajusta el normalizer con el subconjunto de train, guarda y restaura el checkpoint en un directorio temporal, sin escribir artefactos experimentales. Con `SMOKE_MODE = False`, ejecuta todas las seeds sobre los scaffold splits completos disponibles, con la configuración experimental, inicialización independiente de RNG, DataLoaders, modelo y optimizador por seed, y persistencia y restauración según la sección 6.
+
 Salida principal: **checkpoint por seed + historial**.
 
 ### `09_gnn_evaluation.ipynb`
