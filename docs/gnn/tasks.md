@@ -117,7 +117,7 @@
 - [x] **T10.7** Implementar validation sin gradientes.
 - [x] **T10.8** Aplicar gradient clipping.
 - [x] **T10.9** Implementar early stopping por validation MAE.
-- [ ] **T10.10** Guardar config, normalizer, best checkpoint e historial.
+- [x] **T10.10** Guardar config, normalizer, best checkpoint e historial.
 - [ ] **T10.11** Restaurar mejores pesos.
 - [ ] **T10.12** Ejecutar smoke training.
 - [ ] **T10.13** Ejecutar `Restart & Run All` en smoke.
