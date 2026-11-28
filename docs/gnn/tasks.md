@@ -113,7 +113,7 @@
 - [x] **T10.3** Crear DataLoaders.
 - [x] **T10.4** Fijar seeds/dispositivo.
 - [x] **T10.5** Configurar Huber/MAE/MSE.
-- [ ] **T10.6** Implementar training loop con AdamW.
+- [x] **T10.6** Implementar training loop con AdamW.
 - [ ] **T10.7** Implementar validation sin gradientes.
 - [ ] **T10.8** Aplicar gradient clipping.
 - [ ] **T10.9** Implementar early stopping por validation MAE.
