@@ -112,7 +112,7 @@
 - [x] **T10.2** Ajustar normalizer con train.
 - [x] **T10.3** Crear DataLoaders.
 - [x] **T10.4** Fijar seeds/dispositivo.
-- [ ] **T10.5** Configurar Huber/MAE/MSE.
+- [x] **T10.5** Configurar Huber/MAE/MSE.
 - [ ] **T10.6** Implementar training loop con AdamW.
 - [ ] **T10.7** Implementar validation sin gradientes.
 - [ ] **T10.8** Aplicar gradient clipping.
