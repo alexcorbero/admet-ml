@@ -132,6 +132,7 @@ def build_graph(
     y: float,
     smiles: str | None = None,
     mol_id: str | int | None = None,
+    row_id: int | None = None,
 ):
     """Build the raw PyTorch Geometric graph tensors for one molecule.
 
@@ -145,6 +146,8 @@ def build_graph(
         raise TypeError("config must be a GNNConfig instance.")
     if y is None:
         raise TypeError("y is required and cannot be None.")
+    if row_id is not None and (type(row_id) is not int or row_id < 0):
+        raise ValueError("row_id must be a non-negative integer.")
 
     import torch
     from torch_geometric.data import Data
@@ -184,6 +187,8 @@ def build_graph(
         data.smiles = smiles
     if mol_id is not None:
         data.mol_id = str(mol_id)
+    if row_id is not None:
+        data.row_id = row_id
     data.conf_id = torch.tensor([int(conf_id)], dtype=torch.long)
     data.normalization_state = "raw"
     _validate_graph_data(data, config, torch)

@@ -96,7 +96,8 @@ def select_graph_subset(
     cannot silently reorder the dataset. Every requested split ID must occur
     exactly once in the cache; missing IDs and duplicate IDs are rejected
     explicitly. The default ``mol_id`` attribute is the stable graph ID
-    attached by :func:`src.gnn.graph_builder.build_graph`.
+    attached by :func:`src.gnn.graph_builder.build_graph`. For AqSolDB use
+    ``id_attribute='row_id'`` because the original molecule name may repeat.
     """
     if not isinstance(id_attribute, str) or not id_attribute:
         raise ValueError("id_attribute must be a non-empty string.")
@@ -139,12 +140,15 @@ def build_graph_dataset(
     target_key: str = "y",
     smiles_key: str = "smiles",
     mol_id_key: str = "mol_id",
+    row_id_key: str | None = None,
 ) -> list[Any]:
     """Build raw graphs for an ordered iterable of molecule records.
 
     Each record must contain a molecule, its selected conformer ID, target,
     SMILES, and stable molecule ID. Records are converted in input order and
     each graph is built through :func:`src.gnn.graph_builder.build_graph`.
+    If ``row_id_key`` is supplied, the original experimental row ID is required
+    and propagated independently of the molecule name.
 
     Exceptions from graph construction intentionally propagate. Recording
     successes and failures is assigned to T6.3, while persistence and cache
@@ -160,6 +164,8 @@ def build_graph_dataset(
         "smiles": smiles_key,
         "mol_id": mol_id_key,
     }
+    if row_id_key is not None:
+        field_names["row_id"] = row_id_key
     if any(not isinstance(name, str) or not name for name in field_names.values()):
         raise ValueError("record field names must be non-empty strings.")
 
@@ -190,6 +196,7 @@ def build_graph_dataset(
                 y=record[target_key],
                 smiles=record[smiles_key],
                 mol_id=record[mol_id_key],
+                **({"row_id": record[row_id_key]} if row_id_key is not None else {}),
             )
         )
 
@@ -205,6 +212,7 @@ def build_graph_dataset_with_report(
     target_key: str = "y",
     smiles_key: str = "smiles",
     mol_id_key: str = "mol_id",
+    row_id_key: str | None = None,
 ) -> GraphBuildReport:
     """Build graphs while recording successes and molecule-level failures.
 
@@ -212,6 +220,7 @@ def build_graph_dataset_with_report(
     record and is captured in ``failures`` with its identifying metadata.
     Configuration and field-name errors remain fatal because they invalidate
     the whole generation run. No persistence or cache handling is performed.
+    ``row_id_key`` optionally propagates the original experimental row ID.
     """
     if not isinstance(config, GNNConfig):
         raise TypeError("config must be a GNNConfig instance.")
@@ -223,6 +232,8 @@ def build_graph_dataset_with_report(
         "smiles": smiles_key,
         "mol_id": mol_id_key,
     }
+    if row_id_key is not None:
+        field_names["row_id"] = row_id_key
     if any(not isinstance(name, str) or not name for name in field_names.values()):
         raise ValueError("record field names must be non-empty strings.")
 
@@ -257,6 +268,7 @@ def build_graph_dataset_with_report(
                 y=record[target_key],
                 smiles=record[smiles_key],
                 mol_id=record[mol_id_key],
+                **({"row_id": record[row_id_key]} if row_id_key is not None else {}),
             )
         except Exception as exc:
             failures.append(

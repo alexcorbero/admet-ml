@@ -256,7 +256,7 @@ Responsabilidad:
 - construir datasets de grafos;
 - cachear/cargar grafos crudos;
 - mantener metadata;
-- seleccionar subsets por IDs de split;
+- seleccionar subsets por IDs de split (`row_id` para AqSolDB; `mol_id` original puede repetirse);
 - validar compatibilidad del cache.
 
 No decide los scaffold splits.
@@ -366,12 +366,14 @@ Debe:
 
 Salida principal: **grafos crudos**.
 
+Cada grafo de AqSolDB conserva el `mol_id` original y el `row_id` único, copiado de `input_row_index` de `conformers.pkl`. El cache declara `row_id_policy="tdc_train_val_then_test_v1"`; los caches previos sin esta metadata no son compatibles con 08 y se regeneran a partir de los conformeros existentes. El índice se define antes de las exclusiones y no se modifica.
+
 ### `08_gnn_training.ipynb`
 
 Debe:
 
 1. cargar grafos;
-2. recuperar split/seed;
+2. recuperar split/seed de TDC sobre `train_val` original, asignar por SMILES como en XGBoost y seleccionar los `row_id` disponibles, preservando los IDs originales y excluidos;
 3. ajustar normalizer con train;
 4. crear DataLoaders;
 5. instanciar modelo;

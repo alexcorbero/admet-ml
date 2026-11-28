@@ -22,7 +22,7 @@ La fusión mediante Transformer/attention queda fuera de G7.
 
 La entrada mínima por molécula será:
 
-- identificador estable;
+- identificador estable del registro experimental (`row_id`), distinto de `mol_id`;
 - SMILES;
 - target experimental;
 - split/seed;
@@ -200,11 +200,14 @@ Data(
 )
 ```
 
-Metadatos opcionales:
+Metadatos:
 
 - `smiles`;
-- `mol_id`;
-- `conf_id`.
+- `mol_id` (Drug_ID original de TDC, no necesariamente único);
+- `conf_id`;
+- `row_id` (obligatorio en el cache G7 de AqSolDB; identificador entero único del registro experimental).
+
+Para AqSolDB, `row_id` es el `input_row_index` del artefacto de conformeros: posición original de la fila en la concatenación de las particiones oficiales `train_val` y `test` de TDC, antes de excluir moléculas. No se renumera tras las exclusiones. Se conservan las observaciones con nombres repetidos; no se usa `mol_id` como clave única. Los scaffold splits se obtienen de TDC sobre los datos originales y, como en G0–G6, se asignan por SMILES original dentro de `train_val`; posteriormente se intersectan sus `row_id` con el cache disponible. Se registran los IDs ausentes y se rechazan solapamientos. `row_id` es metadata, no una feature.
 
 Los nombres y el orden de las features deben poder recuperarse programáticamente.
 

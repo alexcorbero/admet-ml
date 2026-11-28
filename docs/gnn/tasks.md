@@ -104,11 +104,11 @@
 - [x] **T9.5** Registrar fallos.
 - [x] **T9.6** Guardar grafos, metadata y config ID.
 - [x] **T9.7** Verificar cache incompatible.
-- [x] **T9.8** Ejecutar `Restart & Run All` en smoke.
+- [ ] **T9.8** Ejecutar `Restart & Run All` en smoke (revalidar el cache con `row_id`).
 
 ## Fase 10. `08_gnn_training.ipynb`
 
-- [x] **T10.1** Cargar grafos y scaffold splits.
+- [ ] **T10.1** Cargar grafos y scaffold splits (revalidar tras el fix de identidad `row_id` y cache parcial).
 - [ ] **T10.2** Ajustar normalizer con train.
 - [ ] **T10.3** Crear DataLoaders.
 - [ ] **T10.4** Fijar seeds/dispositivo.

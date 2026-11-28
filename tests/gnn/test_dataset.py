@@ -63,6 +63,45 @@ class GraphDatasetTests(unittest.TestCase):
             mol_id="b",
         )
 
+    def test_row_ids_preserve_duplicate_molecule_names_and_exclusions(self):
+        records = [
+            {"mol": "a", "conf_id": 0, "y": -1.0, "smiles": "C",
+             "mol_id": "same name", "input_row_index": 0},
+            {"mol": "bad", "conf_id": 0, "y": -2.0, "smiles": "N",
+             "mol_id": "same name", "input_row_index": 2},
+            {"mol": "b", "conf_id": 0, "y": -3.0, "smiles": "CC",
+             "mol_id": "same name", "input_row_index": 5},
+        ]
+
+        def fake_builder(mol, **kwargs):
+            if mol == "bad":
+                raise ValueError("invalid conformer")
+            return types.SimpleNamespace(
+                mol_id=kwargs["mol_id"], row_id=kwargs["row_id"],
+                y=kwargs["y"], smiles=kwargs["smiles"],
+            )
+
+        with patch("src.gnn.dataset.build_graph", side_effect=fake_builder):
+            report = build_graph_dataset_with_report(
+                records, GNNConfig(), row_id_key="input_row_index"
+            )
+            direct = build_graph_dataset(
+                [records[0], records[2]], GNNConfig(), row_id_key="input_row_index"
+            )
+
+        self.assertEqual([graph.row_id for graph in report.graphs], [0, 5])
+        self.assertEqual([graph.row_id for graph in direct], [0, 5])
+        self.assertEqual([graph.y for graph in report.graphs], [-1.0, -3.0])
+        self.assertEqual(report.failures[0].record_index, 1)
+        self.assertEqual(
+            select_graph_subset(report.graphs, [5], id_attribute="row_id"),
+            [report.graphs[1]],
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate graph ID"):
+            select_graph_subset(report.graphs, ["same name"])
+        with self.assertRaisesRegex(ValueError, "missing from cache"):
+            select_graph_subset(report.graphs, [2], id_attribute="row_id")
+
     def test_supports_custom_record_field_names(self):
         record = {
             "molecule": "mol",
