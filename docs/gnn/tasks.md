@@ -136,7 +136,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 - [x] **T11.6** Agregar resultados entre seeds.
 - [x] **T11.7** Cargar resultados XGBoost.
 - [x] **T11.8** Adaptarlos al esquema común.
-- [ ] **T11.9** Comparar solo seeds/splits compatibles.
+- [x] **T11.9** Comparar solo seeds/splits compatibles.
 - [ ] **T11.10** Comparar también sobre `row_id` comunes si cambia la cobertura.
 - [ ] **T11.11** Calcular diferencias emparejadas por seed.
 - [ ] **T11.12** Analizar generalization gap y residuals.
@@ -155,3 +155,4 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.
+
