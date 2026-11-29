@@ -129,7 +129,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 ## Fase 11. `09_gnn_evaluation.ipynb`
 
 - [x] **T11.1** Cargar best checkpoint y normalizer por seed.
-- [ ] **T11.2** Predecir train y validation.
+- [x] **T11.2** Predecir train y validation.
 - [ ] **T11.3** Calcular MAE, RMSE y R².
 - [ ] **T11.4** Registrar `n_samples` y cobertura.
 - [ ] **T11.5** Guardar predicciones y métricas GNN.
