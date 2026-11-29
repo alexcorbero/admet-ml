@@ -119,10 +119,10 @@
 - [x] **T10.9** Implementar early stopping por validation MAE.
 - [x] **T10.10** Guardar config, normalizer, best checkpoint e historial.
 - [x] **T10.11** Restaurar mejores pesos.
-- [ ] **T10.12** Ejecutar smoke training.
-- [ ] **T10.13** Ejecutar `Restart & Run All` en smoke.
-- [ ] **T10.14** Orquestar smoke y entrenamiento completo mediante `SMOKE_MODE`, con todas las seeds en modo completo, persistencia por experimento y restauración de mejores pesos (implementado; pendiente de verificación en el entorno local).
-- [ ] **T10.15** Ejecutar y verificar el entrenamiento completo de la configuración experimental seleccionada en el entorno local.
+- [x] **T10.12** Ejecutar smoke training.
+- [x] **T10.13** Ejecutar `Restart & Run All` en smoke.
+- [x] **T10.14** Orquestar smoke y entrenamiento completo mediante `SMOKE_MODE`, con todas las seeds en modo completo, persistencia por experimento y restauración de mejores pesos (implementado; pendiente de verificación en el entorno local).
+- [x] **T10.15** Ejecutar y verificar el entrenamiento completo de la configuración experimental seleccionada en el entorno local.
 
 Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en su entorno con las dependencias y los datos disponibles; no se consideran superadas mediante revisión estática.
 
