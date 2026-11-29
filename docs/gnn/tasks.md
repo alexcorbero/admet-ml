@@ -142,6 +142,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 - [x] **T11.12** Analizar generalization gap y residuals.
 - [ ] **T11.13** Guardar `data/results/comparison/`.
 - [ ] **T11.14** Ejecutar `Restart & Run All`.
+- [ ] **T11.15** Presentar en `09_gnn_evaluation.ipynb` tablas y figuras de rendimiento, cobertura, diferencias emparejadas, generalization gap y residuos (implementado; pendiente de verificar con datos reales en `Restart & Run All`).
 
 ## Fase 12. Invariancias e integración
 

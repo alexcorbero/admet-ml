@@ -398,9 +398,10 @@ Debe:
 6. armonizar esquemas;
 7. comparar seed a seed;
 8. controlar cobertura;
-9. guardar resultados comunes.
+9. guardar resultados comunes;
+10. presentar tablas y figuras reproducibles de rendimiento por seed, comparación GNN/XGBoost, cobertura, diferencias emparejadas, generalization gap y residuos, usando solo resultados ya calculados y distinguiendo métricas nativas de intersecciones comunes.
 
-Salida principal: **tabla comparativa de modelos**.
+Salida principal: **tabla comparativa de modelos y resumen visual de la evaluación**.
 
 ## 6. Persistencia
 
