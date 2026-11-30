@@ -162,7 +162,6 @@ admet-ml/
 │   │   ├── atom_features.py
 │   │   ├── edge_features.py
 │   │   ├── density_features.py
-│   │   ├── edge_features.py
 │   │   ├── graph_builder.py
 │   │   ├── normalizer.py
 │   │   └── dataset.py
