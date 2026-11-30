@@ -100,7 +100,7 @@ class ConformerNotebookContractTests(unittest.TestCase):
     def test_notebook_is_valid_and_does_not_implement_later_tasks(self):
         root = Path(__file__).resolve().parents[2]
         notebook = json.loads(
-            (root / "notebooks" / "prepare_aqsoldb_conformers.ipynb").read_text(encoding="utf-8")
+            (root / "notebooks" / "prepare_conformers.ipynb")
         )
         self.assertEqual(notebook["nbformat"], 4)
         code = [
@@ -112,9 +112,15 @@ class ConformerNotebookContractTests(unittest.TestCase):
             ast.parse(source)
         source = "\n".join(code)
         for required in (
-            "generate_conformers", "optimize_conformers",
-            "get_lowest_energy_conformer", "validate_conformer_geometry",
-            "keep_only_conformer", "conformers.pkl", "manifest.json", "excluded.csv",
+            "generate_conformers",
+            "get_lowest_energy_conformer",
+            "keep_only_conformer",
+            "AllChem.MMFFOptimizeMoleculeConfs",
+            "AllChem.UFFOptimizeMoleculeConfs",
+            "inspect_legacy_geometry",
+            "conformers.pkl",
+            "manifest.json",
+            "excluded.csv",
         ):
             self.assertIn(required, source)
         for forbidden in ("build_graph", "GNNConfig", "DataLoader", "optimizer.step(", "backward("):
