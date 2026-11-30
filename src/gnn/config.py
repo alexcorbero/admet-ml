@@ -504,6 +504,15 @@ class GNNConfig:
         return _json_compatible(asdict(self))
 
     @property
+    def g7_variant(self) -> str:
+        """Return the G7-A/B/C label implied by the configured node features."""
+        if self.atomic_features.curvature_enabled:
+            return "G7-C"
+        if self.atomic_features.density_enabled:
+            return "G7-B"
+        return "G7-A"
+
+    @property
     def graph_config_id(self) -> str:
         """Return the reproducible ID for the graph-construction configuration."""
         return get_graph_config_id(self)
@@ -609,3 +618,19 @@ def get_graph_config_id(config: GNNConfig) -> str:
     )
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
+
+def get_experiment_id(config: GNNConfig, *, legacy: bool = False) -> str:
+    """Identify a complete training experiment while displaying its G7 variant.
+
+    The SHA-256 digest is identical to the former notebook implementation.
+    Use legacy=True to access existing gnn-<digest> experiment artifacts.
+    Raw graph cache IDs are independent of this presentation change.
+    """
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+    if not isinstance(legacy, bool):
+        raise TypeError("legacy must be a boolean.")
+    digest = hashlib.sha256(config.to_json(indent=None).encode("utf-8")).hexdigest()
+    if legacy:
+        return f"gnn-{digest}"
+    return f"gnn-{config.g7_variant.lower()}-{digest}"
