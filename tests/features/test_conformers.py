@@ -99,8 +99,11 @@ class ConformerUtilityTests(unittest.TestCase):
 class ConformerNotebookContractTests(unittest.TestCase):
     def test_notebook_is_valid_and_does_not_implement_later_tasks(self):
         root = Path(__file__).resolve().parents[2]
+
+        notebook_path = root / "notebooks" / "prepare_conformers.ipynb"
+
         notebook = json.loads(
-            (root / "notebooks" / "prepare_conformers.ipynb")
+            notebook_path.read_text(encoding="utf-8")
         )
         self.assertEqual(notebook["nbformat"], 4)
         code = [
