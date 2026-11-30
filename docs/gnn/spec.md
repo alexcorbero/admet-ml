@@ -401,6 +401,25 @@ El cache debe identificar al menos:
 
 Los grafos crudos no incluirán normalización dependiente del split.
 
+### Identificación de variantes experimentales
+
+La variante se deriva de las features de nodo habilitadas:
+
+- `G7-A`: sin densidad ni curvatura;
+- `G7-B`: densidad activada, curvatura desactivada;
+- `G7-C`: densidad y curvatura activadas.
+
+El `graph_config_id` seguirá siendo el SHA-256 puro de la configuración
+que determina el grafo: **no se modifica** su formato ni la ubicación de los
+caches históricos. El `experiment_id` de las nuevas ejecuciones será
+`gnn-g7-a-<sha256>`, `gnn-g7-b-<sha256>` o `gnn-g7-c-<sha256>`, según
+corresponda. El digest completo procede de la configuración experimental
+serializada (incluidos parámetros de kernels, modelo y entrenamiento);
+la etiqueta solo facilita la lectura y nunca sustituye al hash.
+
+Los identificadores anteriores `gnn-<sha256>` podrán reconocerse para
+consultar resultados históricos, sin renombrar ni sobrescribir sus carpetas.
+
 Artefactos mínimos de una ejecución:
 
 - model.pt
