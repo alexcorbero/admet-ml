@@ -407,6 +407,21 @@ Salida principal: **tabla comparativa de modelos y resumen visual de la evaluaci
 
 `experiment_id` será el identificador canónico de una configuración experimental G7. Debe utilizarse de forma consistente en todas las rutas de modelos y resultados.
 
+La implementación centraliza `GNNConfig.g7_variant` y `get_experiment_id(config)`
+en `src/gnn/config.py`. La etiqueta se deduce de `density_enabled` y
+`curvature_enabled` y se añade al identificador de un nuevo experimento:
+`gnn-g7-a-<sha256>`, `gnn-g7-b-<sha256>` o `gnn-g7-c-<sha256>`.
+La parte SHA-256 conserva el hash de la configuración completa utilizada
+anteriormente; los valores de `dg_kernel_configs` siguen participando.
+`get_experiment_id(config, legacy=True)` permite localizar experimentos
+históricos `gnn-<sha256>` cuando se soliciten expresamente.
+
+**El ID de cache `graph_config_id` no cambia**: se mantiene el SHA-256 de
+`graph` + `atomic_features` para reutilizar sin migraciones los `graphs.pt`
+ya generados. El cambio de kernel sigue generando un hash de grafo distinto.
+Los notebooks 08 y 09 comparten la misma función de identificación para
+checkpoint, rutas y validaciones.
+
 La estructura de persistencia será:
 
 ```text
