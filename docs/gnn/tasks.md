@@ -153,6 +153,10 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 - [ ] **T12.5** Verificar roundtrip checkpoint + normalizer.
 - [ ] **T12.6** Ejecutar toda la suite GNN.
 
+## Fase 13. Identificación de variantes experimentales (cambio independiente)
+
+- [ ] **T13.1** Derivar G7-A/B/C de las flags de densidad y curvatura; prefijar los nuevos `experiment_id` sin cambiar el hash ni el `graph_config_id`; centralizarlo entre 08 y 09, conservar acceso explícito a IDs históricos y verificarlo con tests.
+
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.
