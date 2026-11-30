@@ -1,95 +1,171 @@
-"""Build PyTorch Geometric graphs from RDKit molecular conformers.
+"""Feature-schema composition and PyG graph assembly for G7."""
 
-Node inputs:
-    z       atomic numbers [n_atoms]
-    x_chem  chemical atom features [n_atoms, n_chem_features]
-    x_dg    G6 density/curvature features [n_atoms, n_dg_features]
-    x       concatenation of x_chem and x_dg
-    pos     3D coordinates [n_atoms, 3]
-
-Edge inputs:
-    edge_index [2, n_edges]
-    edge_attr  [n_edges, n_edge_features]
-
-Global molecular descriptors are intentionally not included. They can be
-provided to a separate model branch later (e.g. a Transformer).
-"""
+from __future__ import annotations
 
 import numpy as np
-import torch
-from torch_geometric.data import Data
-from rdkit import Chem
 
 from .config import GNNConfig
-from .atom_features import build_atom_features, get_atom_feature_names
-from .edge_features import build_edge_features, get_edge_feature_names
-from .density_features import build_density_features, get_density_feature_names
 
 
-def get_node_feature_names(config: GNNConfig) -> list[str]:
-    """Return the ordered names of columns in Data.x.
+def get_node_feature_names(config: GNNConfig) -> tuple[str, ...]:
+    """Return the ordered column names for the concatenated ``Data.x``.
 
-    Atomic numbers are stored separately in Data.z and are therefore not
-    included in this list.
+    ``Data.z`` is intentionally excluded: atomic numbers are stored in their
+    own field and are embedded independently by the model. The returned
+    order mirrors the graph-builder contract, ``x_chem`` followed by
+    ``x_dg``.
     """
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+
+    from .atom_features import get_atom_feature_names
+    from .density_features import get_density_feature_names
+
     return (
-        get_atom_feature_names()
-        + get_density_feature_names(config)
+        *get_atom_feature_names(config.atomic_features),
+        *get_density_feature_names(config.atomic_features),
     )
+
+
+def get_graph_feature_names(
+    config: GNNConfig,
+) -> dict[str, tuple[str, ...]]:
+    """Return ordered schemas for the graph feature tensors.
+
+    The mapping covers the feature-bearing tensors composed by the graph
+    builder. Connectivity (``edge_index``), coordinates (``pos``), targets,
+    and metadata do not have feature columns and are therefore not included.
+    """
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+
+    from .atom_features import get_atom_feature_names
+    x_chem_names = get_atom_feature_names(config.atomic_features)
+    from .density_features import get_density_feature_names
+    x_dg_names = get_density_feature_names(config.atomic_features)
+    from .edge_features import get_edge_feature_names
+
+    return {
+        "x": (*x_chem_names, *x_dg_names),
+        "x_chem": x_chem_names,
+        "x_dg": x_dg_names,
+        "edge_attr": get_edge_feature_names(config.graph),
+    }
+
+
+def _validate_graph_data(data, config: GNNConfig, torch) -> None:
+    """Validate the raw graph tensor contract before returning ``Data``."""
+    from .atom_features import get_atom_feature_names
+    from .density_features import get_density_feature_names
+    from .edge_features import get_edge_feature_names
+
+    n_nodes = int(data.num_nodes)
+    edge_index = getattr(data, "edge_index", None)
+    if edge_index is None:
+        raise ValueError("graph is missing required field 'edge_index'.")
+    edge_index_shape = tuple(edge_index.shape)
+    n_edges = int(edge_index_shape[1]) if len(edge_index_shape) > 1 else -1
+    expected_shapes = {
+        "z": (n_nodes,),
+        "x": (n_nodes, len(get_node_feature_names(config))),
+        "x_chem": (
+            n_nodes,
+            len(get_atom_feature_names(config.atomic_features)),
+        ),
+        "x_dg": (
+            n_nodes,
+            len(get_density_feature_names(config.atomic_features)),
+        ),
+        "pos": (n_nodes, 3),
+        "edge_index": (2, n_edges),
+        "edge_attr": (n_edges, len(get_edge_feature_names(config.graph))),
+    }
+    expected_dtypes = {
+        "z": torch.long,
+        "x": torch.float32,
+        "x_chem": torch.float32,
+        "x_dg": torch.float32,
+        "pos": torch.float32,
+        "edge_index": torch.long,
+        "edge_attr": torch.float32,
+    }
+    finite_fields = {"x", "x_chem", "x_dg", "pos", "edge_attr"}
+
+    for field_name, expected_shape in expected_shapes.items():
+        tensor = getattr(data, field_name, None)
+        if tensor is None:
+            raise ValueError(f"graph is missing required field {field_name!r}.")
+        actual_shape = tuple(tensor.shape)
+        if actual_shape != expected_shape:
+            raise ValueError(
+                f"{field_name} must have shape {expected_shape}; "
+                f"got {actual_shape}."
+            )
+        if tensor.dtype != expected_dtypes[field_name]:
+            raise ValueError(
+                f"{field_name} must have dtype {expected_dtypes[field_name]}; "
+                f"got {tensor.dtype}."
+            )
+        if field_name in finite_fields and not bool(
+            torch.isfinite(tensor).all()
+        ):
+            raise ValueError(f"{field_name} contains NaN or infinite values.")
+
+    if hasattr(data, "y"):
+        if tuple(data.y.shape) != (1,):
+            raise ValueError(f"y must have shape (1,); got {tuple(data.y.shape)}.")
+        if data.y.dtype != torch.float32:
+            raise ValueError(
+                f"y must have dtype {torch.float32}; got {data.y.dtype}."
+            )
+        if not bool(torch.isfinite(data.y).all()):
+            raise ValueError("y contains NaN or infinite values.")
+
+    if tuple(data.conf_id.shape) != (1,) or data.conf_id.dtype != torch.long:
+        raise ValueError("conf_id must have shape (1,) and dtype torch.long.")
 
 
 def build_graph(
-    mol: Chem.Mol,
+    mol,
     conf_id: int,
     config: GNNConfig,
-    y: float | None = None,
+    y: float,
     smiles: str | None = None,
     mol_id: str | int | None = None,
-) -> Data:
-    """Build one PyTorch Geometric graph from an RDKit molecule.
+    row_id: int | None = None,
+):
+    """Build the raw PyTorch Geometric graph tensors for one molecule.
 
-    Parameters
-    ----------
-    mol:
-        RDKit molecule containing the conformer used for this graph.
-        Atom order must be identical across all feature-generation modules.
-    conf_id:
-        ID of the conformer used for coordinates and geometric features.
-    config:
-        GNN configuration shared by atom, edge and density feature modules.
-    y:
-        Optional scalar regression target (e.g. experimental logS).
-    smiles:
-        Optional SMILES string retained as graph metadata.
-    mol_id:
-        Optional dataset identifier retained as graph metadata.
-
-    Returns
-    -------
-    torch_geometric.data.Data
-        A molecular graph with node features, 3D positions, directed edges
-        and optional target/metadata.
-
-    Notes
-    -----
-    `x` contains chemical and G6-derived node features. `z` is kept
-    separately for a learned atomic-number embedding in the GNN model.
-    `x_chem` and `x_dg` are also retained separately to make feature
-    ablations and debugging easier.
-
-    No feature standardization is fitted here. Any scaler must be fitted
-    using training graphs only and then applied to validation/test graphs.
+    This task composes the already-scoped atom, density, and edge builders.
+    ``y`` is the required experimental target. The optional identifiers are
+    attached without changing any node or edge feature tensor. The selected
+    conformer ID is always stored so the graph representation remains
+    reproducible.
     """
-    z, x_chem = build_atom_features(mol)
-    x_dg = build_density_features(mol, conf_id, config)
-    edge_index, edge_attr = build_edge_features(mol, conf_id, config)
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+    if y is None:
+        raise TypeError("y is required and cannot be None.")
+    if row_id is not None and (type(row_id) is not int or row_id < 0):
+        raise ValueError("row_id must be a non-negative integer.")
 
-    pos = np.asarray(
-        mol.GetConformer(int(conf_id)).GetPositions(),
-        dtype=np.float32,
+    import torch
+    from torch_geometric.data import Data
+
+    from .atom_features import build_atom_features
+    from .density_features import build_density_features
+    from .edge_features import build_edge_features
+    from src.features.descriptors_3d import get_coordinates
+
+    z, x_chem = build_atom_features(mol, config.atomic_features)
+    x_dg = build_density_features(mol, conf_id, config.atomic_features)
+    edge_index, edge_attr = build_edge_features(mol, conf_id, config.graph)
+    pos = np.asarray(get_coordinates(mol, conf_id), dtype=np.float32)
+
+    x = np.concatenate((x_chem, x_dg), axis=1).astype(
+        np.float32,
+        copy=False,
     )
-
-    x = np.concatenate((x_chem, x_dg), axis=1).astype(np.float32)
 
     data = Data(
         z=torch.from_numpy(np.ascontiguousarray(z)).long(),
@@ -97,30 +173,24 @@ def build_graph(
         x_chem=torch.from_numpy(np.ascontiguousarray(x_chem)).float(),
         x_dg=torch.from_numpy(np.ascontiguousarray(x_dg)).float(),
         pos=torch.from_numpy(np.ascontiguousarray(pos)).float(),
-        edge_index=torch.from_numpy(np.ascontiguousarray(edge_index)).long(),
-        edge_attr=torch.from_numpy(np.ascontiguousarray(edge_attr)).float(),
-        num_nodes=mol.GetNumAtoms(),
+        edge_index=torch.from_numpy(
+            np.ascontiguousarray(edge_index)
+        ).long(),
+        edge_attr=torch.from_numpy(
+            np.ascontiguousarray(edge_attr)
+        ).float(),
+        num_nodes=int(mol.GetNumAtoms()),
+        y=torch.tensor([y], dtype=torch.float32),
     )
-
-    if y is not None:
-        data.y = torch.tensor([y], dtype=torch.float32)
 
     if smiles is not None:
         data.smiles = smiles
-
     if mol_id is not None:
         data.mol_id = str(mol_id)
-
+    if row_id is not None:
+        data.row_id = row_id
     data.conf_id = torch.tensor([int(conf_id)], dtype=torch.long)
+    data.normalization_state = "raw"
+    _validate_graph_data(data, config, torch)
 
     return data
-
-
-def get_graph_feature_names(config: GNNConfig) -> dict[str, list[str]]:
-    """Return ordered feature names for nodes and edges."""
-    return {
-        "x": get_node_feature_names(config),
-        "x_chem": get_atom_feature_names(),
-        "x_dg": get_density_feature_names(config),
-        "edge_attr": get_edge_feature_names(config),
-    }

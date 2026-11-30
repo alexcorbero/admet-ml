@@ -1,5 +1,5 @@
-# CUDA 12.6 wheels for PyTorch (NVIDIA GPU; requires compatible NVIDIA driver)
-# Adapt cu126 to the target environment if using a different CUDA build.
+# PyTorch CUDA wheels (NVIDIA GPU)
+# CUDA 12.6 build. Requires a compatible NVIDIA driver.
 --extra-index-url https://download.pytorch.org/whl/cu126
 
 # Core scientific stack
@@ -8,7 +8,7 @@ pandas==2.3.3
 scipy==1.17.1
 scikit-learn==1.9.1
 
-# Graph neural networks (GINE / PyTorch Geometric)
+# Deep learning / graph neural networks
 torch==2.12.1+cu126
 torch-geometric==2.8.1
 

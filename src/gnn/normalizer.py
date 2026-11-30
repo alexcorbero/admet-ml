@@ -1,298 +1,684 @@
-"""Training-only normalization for molecular GNN graph features."""
+"""Column schema and train-only fitting for G7 graph-feature normalization.
+
+This module defines which raw feature columns are eligible for scaling,
+fits their train statistics, and persists those statistics. It does not
+persist graphs or training data.
+"""
+
+from __future__ import annotations
+
+from copy import copy
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+from typing import Final
 
 import numpy as np
-import torch
+
+from .config import GNNConfig
+from .density_features import get_density_feature_names
 
 
-CHEMICAL_FEATURES_TO_SCALE = (
-    "formal_charge",
-    "heavy_atom_degree",
-    "total_attached_hydrogens",
-    "atomic_mass",
+_SCALABLE_ATOM_SCALARS: Final[tuple[tuple[str, str], ...]] = (
+    ("include_formal_charge", "formal_charge"),
+    ("include_heavy_atom_degree", "heavy_atom_degree"),
+    ("include_attached_hydrogens", "attached_hydrogens"),
+    ("include_atomic_mass", "atomic_mass"),
 )
 
-CURVATURE_SUFFIXES = (
-    "_H",
-    "_K",
-    "_kappa_min",
-    "_kappa_max",
+_SCALABLE_DG_PREFIXES: Final[tuple[str, ...]] = (
+    "rho_",
+    "H_",
+    "K_",
+    "kappa_min_",
+    "kappa_max_",
+)
+
+_ALL_ATOM_SCALARS: Final[tuple[tuple[str, str], ...]] = (
+    *_SCALABLE_ATOM_SCALARS,
+    ("include_aromaticity", "aromaticity"),
+    ("include_ring_membership", "ring_membership"),
+)
+_BOND_FEATURE_NAMES: Final[tuple[str, ...]] = (
+    "is_bonded",
+    "bond_type_UNSPECIFIED",
+    "bond_type_SINGLE",
+    "bond_type_DOUBLE",
+    "bond_type_TRIPLE",
+    "bond_type_QUADRUPLE",
+    "bond_type_QUINTUPLE",
+    "bond_type_HEXTUPLE",
+    "bond_type_ONEANDAHALF",
+    "bond_type_TWOANDAHALF",
+    "bond_type_THREEANDAHALF",
+    "bond_type_FOURANDAHALF",
+    "bond_type_FIVEANDAHALF",
+    "bond_type_AROMATIC",
+    "bond_type_IONIC",
+    "bond_type_HYDROGEN",
+    "bond_type_THREECENTER",
+    "bond_type_DATIVEONE",
+    "bond_type_DATIVE",
+    "bond_type_DATIVEL",
+    "bond_type_DATIVER",
+    "bond_type_ZERO",
+    "bond_is_aromatic",
+    "bond_is_conjugated",
+    "bond_is_in_ring",
 )
 
 
-def _fit_stats(
-    values: np.ndarray,
-    valid: np.ndarray | None = None,
-    epsilon: float = 1e-8,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Fit column-wise population mean/std, optionally using a validity mask."""
-    if valid is None:
-        valid = np.ones(values.shape, dtype=bool)
+@dataclass(frozen=True)
+class FeatureStatistics:
+    """Statistics fitted for one tensor group and its selected columns."""
 
-    count = valid.sum(axis=0)
-    total = np.where(valid, values, 0.0).sum(axis=0)
-    mean = np.divide(
-        total,
-        count,
-        out=np.zeros(values.shape[1], dtype=np.float64),
-        where=count > 0,
-    )
-
-    squared_deviation = np.where(valid, (values - mean) ** 2, 0.0).sum(axis=0)
-    variance = np.divide(
-        squared_deviation,
-        count,
-        out=np.zeros(values.shape[1], dtype=np.float64),
-        where=count > 0,
-    )
-
-    scale = np.sqrt(variance)
-    scale[scale < epsilon] = 1.0
-
-    return mean, scale
+    columns: tuple[str, ...]
+    mean: np.ndarray
+    std: np.ndarray
+    # A scalar is retained for unmasked groups for compatibility. DG groups
+    # can have a different number of valid rows per curvature column.
+    count: int | np.ndarray
 
 
-def _get_curvature_mask_pairs(
-    feature_names: list[str],
-) -> list[tuple[int, int]]:
-    """Return (curvature column, matching validity-mask column) pairs."""
-    name_to_index = {name: i for i, name in enumerate(feature_names)}
-    pairs = []
-
-    for feature_index, name in enumerate(feature_names):
-        for suffix in CURVATURE_SUFFIXES:
-            if name.endswith(suffix):
-                prefix = name[:-len(suffix)]
-                mask_index = name_to_index.get(f"{prefix}_valid")
-                if mask_index is not None:
-                    pairs.append((feature_index, mask_index))
-                break
-
-    return pairs
-
-
+@dataclass
 class GraphFeatureNormalizer:
-    """Standardize continuous node and edge features using training graphs.
+    """Train-fitted scaling with optional train-only robust curvature clipping.
 
-    Scaled:
-        - chemical: formal charge, heavy-atom degree, H count, atomic mass
-        - G6: density and curvature values
-        - edges: raw distance in angstroms
-
-    Unchanged:
-        - atomic numbers, binary/one-hot features and validity masks
-        - RBFs, radial kernels, coordinates and regression targets
-
-    Curvatures are fitted/transformed only where their matching ``*_valid``
-    mask is 1. Invalid curvature values therefore remain exactly zero.
+    The default symmetric absolute-value 99.9th-percentile cap is applied
+    only to valid H/K/principal-curvature observations when curvature is
+    enabled. Raw graph tensors are never modified.
     """
 
-    def __init__(
-        self,
-        chemical_feature_names: list[str],
-        density_feature_names: list[str],
-        edge_feature_names: list[str],
-        epsilon: float = 1e-8,
-    ):
-        self.chemical_feature_names = list(chemical_feature_names)
-        self.density_feature_names = list(density_feature_names)
-        self.edge_feature_names = list(edge_feature_names)
-        self.epsilon = epsilon
+    config: GNNConfig
+    curvature_clip_quantile: float | None = 0.999
+    columns: dict[str, tuple[str, ...]] = field(init=False)
+    statistics: dict[str, FeatureStatistics] = field(default_factory=dict)
+    curvature_clip_limits: dict[str, float] = field(default_factory=dict)
 
-        self._set_feature_indices()
-
-        self.chem_mean = None
-        self.chem_scale = None
-        self.dg_mean = None
-        self.dg_scale = None
-        self.edge_mean = None
-        self.edge_scale = None
-        self.is_fitted = False
-
-    def _set_feature_indices(self) -> None:
-        self.chem_indices = [
-            self.chemical_feature_names.index(name)
-            for name in CHEMICAL_FEATURES_TO_SCALE
-            if name in self.chemical_feature_names
-        ]
-
-        self.dg_indices = [
-            i for i, name in enumerate(self.density_feature_names)
-            if not name.endswith("_valid")
-        ]
-
-        self.edge_indices = [
-            i for i, name in enumerate(self.edge_feature_names)
-            if name == "distance_angstrom"
-        ]
-
-        self.curvature_mask_pairs = [
-            (feature_index, mask_index)
-            for feature_index, mask_index in _get_curvature_mask_pairs(
-                self.density_feature_names
-            )
-            if feature_index in self.dg_indices
-        ]
+    def __post_init__(self) -> None:
+        if not isinstance(self.config, GNNConfig):
+            raise TypeError("config must be an instance of GNNConfig.")
+        quantile = self.curvature_clip_quantile
+        if quantile is not None:
+            if (
+                isinstance(quantile, bool)
+                or not isinstance(quantile, (int, float))
+                or not np.isfinite(quantile)
+                or not 0.0 < quantile <= 1.0
+            ):
+                raise ValueError("curvature_clip_quantile must be in (0, 1] or None.")
+            self.curvature_clip_quantile = float(quantile)
+        self.columns = get_scalable_feature_columns(self.config)
 
     @classmethod
-    def from_config(cls, config, epsilon: float = 1e-8):
-        """Build the normalizer using the feature schema from GNNConfig."""
-        from .atom_features import get_atom_feature_names
-        from .density_features import get_density_feature_names
-        from .edge_features import get_edge_feature_names
+    def from_config(
+        cls, config: GNNConfig, *, curvature_clip_quantile: float | None = 0.999
+    ) -> "GraphFeatureNormalizer":
+        """Create an unfitted normalizer; pass None for legacy z-score scaling."""
+        return cls(config=config, curvature_clip_quantile=curvature_clip_quantile)
 
-        return cls(
-            chemical_feature_names=get_atom_feature_names(),
-            density_feature_names=get_density_feature_names(config),
-            edge_feature_names=get_edge_feature_names(config),
-            epsilon=epsilon,
-        )
+    @property
+    def fitted(self) -> bool:
+        """Whether train statistics have been fitted."""
+        return bool(self.statistics)
 
-    def fit(self, train_graphs: list) -> "GraphFeatureNormalizer":
-        """Fit statistics using training graphs only."""
-        x_chem = np.concatenate([
-            graph.x_chem.detach().cpu().numpy()
-            for graph in train_graphs
-        ], axis=0)
-        x_dg = np.concatenate([
-            graph.x_dg.detach().cpu().numpy()
-            for graph in train_graphs
-        ], axis=0)
-        edge_attr = np.concatenate([
-            graph.edge_attr.detach().cpu().numpy()
-            for graph in train_graphs
-        ], axis=0)
+    def fit(self, train_graphs) -> "GraphFeatureNormalizer":
+        """Fit means and population standard deviations on ``train_graphs``.
 
-        self.chem_mean, self.chem_scale = _fit_stats(
-            x_chem[:, self.chem_indices],
-            epsilon=self.epsilon,
-        )
+        Statistics are computed independently for node and edge tensors. A
+        configured group must provide at least one finite observation across
+        the training graphs. Curvature values only contribute when their
+        corresponding ``curvature_valid`` mask is active.
+        """
+        if isinstance(train_graphs, (str, bytes)):
+            raise TypeError("train_graphs must be an iterable of graph objects.")
+        try:
+            graphs = list(train_graphs)
+        except TypeError as exc:
+            raise TypeError("train_graphs must be an iterable of graph objects.") from exc
+        if not graphs:
+            raise ValueError("train_graphs must contain at least one graph.")
 
-        dg_values = x_dg[:, self.dg_indices]
-        dg_valid = np.ones(dg_values.shape, dtype=bool)
-        dg_local_indices = {
-            feature_index: local_index
-            for local_index, feature_index in enumerate(self.dg_indices)
+        full_columns = _get_full_feature_columns(self.config)
+        values_by_group: dict[str, list[list[np.ndarray]]] = {
+            group: [[] for _ in names]
+            for group, names in self.columns.items()
+            if names
         }
 
-        for feature_index, mask_index in self.curvature_mask_pairs:
-            local_index = dg_local_indices[feature_index]
-            dg_valid[:, local_index] = x_dg[:, mask_index] > 0.5
+        for graph_index, graph in enumerate(graphs):
+            for group, selected_names in self.columns.items():
+                if not selected_names:
+                    continue
+                values = _as_float_matrix(
+                    getattr(graph, group, None),
+                    group=group,
+                    graph_index=graph_index,
+                )
+                expected_names = full_columns[group]
+                if values.shape[1] != len(expected_names):
+                    raise ValueError(
+                        f"graph {graph_index} field {group!r} has {values.shape[1]} "
+                        f"columns; expected {len(expected_names)}."
+                    )
+                selected_indices = [expected_names.index(name) for name in selected_names]
+                selected_values = values[:, selected_indices]
+                for column_index, column_name in enumerate(selected_names):
+                    column_values = selected_values[:, column_index]
+                    if group == "x_dg" and _is_curvature_value(column_name):
+                        mask_name = _curvature_mask_name(column_name)
+                        mask_index = expected_names.index(mask_name)
+                        mask_values = values[:, mask_index]
+                        if not np.isfinite(mask_values).all() or not np.isin(
+                            mask_values, (0.0, 1.0)
+                        ).all():
+                            raise ValueError(
+                                f"graph {graph_index} field {group!r} has an "
+                                f"invalid {mask_name!r} mask; expected finite "
+                                "binary values."
+                            )
+                        column_values = column_values[mask_values.astype(bool)]
+                    if not np.isfinite(column_values).all():
+                        raise ValueError(
+                            f"graph {graph_index} field {group!r} contains "
+                            "NaN or infinite values."
+                        )
+                    if column_values.size:
+                        values_by_group[group][column_index].append(column_values)
 
-        self.dg_mean, self.dg_scale = _fit_stats(
-            dg_values,
-            valid=dg_valid,
-            epsilon=self.epsilon,
+        fitted: dict[str, FeatureStatistics] = {}
+        clip_limits: dict[str, float] = {}
+        clip_quantile = (
+            self.curvature_clip_quantile
+            if self.config.atomic_features.curvature_enabled
+            else None
         )
-
-        self.edge_mean, self.edge_scale = _fit_stats(
-            edge_attr[:, self.edge_indices],
-            epsilon=self.epsilon,
-        )
-
-        self.is_fitted = True
+        for group, selected_names in self.columns.items():
+            if not selected_names:
+                continue
+            column_values = []
+            for column_name, observations in zip(
+                selected_names, values_by_group[group]
+            ):
+                if not observations:
+                    raise ValueError(
+                        f"no valid observations available for {group!r} "
+                        f"column {column_name!r}."
+                    )
+                values = np.concatenate(observations, axis=0).astype(
+                    np.float64, copy=False
+                )
+                if (
+                    group == "x_dg"
+                    and _is_curvature_value(column_name)
+                    and clip_quantile is not None
+                ):
+                    # The mask has already filtered out invalid observations.
+                    # Only train determines this cap; other splits reuse it.
+                    limit = float(np.quantile(np.abs(values), clip_quantile))
+                    clip_limits[column_name] = limit
+                    values = np.clip(values, -limit, limit)
+                column_values.append(values)
+            means = np.array([np.mean(values) for values in column_values])
+            stds = np.array([np.std(values, ddof=0) for values in column_values])
+            counts = np.array([values.size for values in column_values], dtype=int)
+            fitted[group] = FeatureStatistics(
+                columns=selected_names,
+                mean=means,
+                std=stds,
+                count=_collapse_counts(counts),
+            )
+        self.statistics = fitted
+        self.curvature_clip_limits = clip_limits
         return self
-
-    @staticmethod
-    def _transform_columns(
-        values: torch.Tensor,
-        indices: list[int],
-        mean: np.ndarray,
-        scale: np.ndarray,
-    ) -> None:
-        if indices:
-            mean_tensor = torch.as_tensor(
-                mean, dtype=values.dtype, device=values.device
-            )
-            scale_tensor = torch.as_tensor(
-                scale, dtype=values.dtype, device=values.device
-            )
-            values[:, indices] = (values[:, indices] - mean_tensor) / scale_tensor
 
     def transform_graph(self, graph):
-        """Return a normalized copy of one PyTorch Geometric Data object."""
-        normalized = graph.clone()
+        """Return a copy of ``graph`` with fitted numeric columns scaled.
 
-        x_chem = normalized.x_chem.clone()
-        x_dg = normalized.x_dg.clone()
-        edge_attr = normalized.edge_attr.clone()
+        Only columns recorded by :meth:`fit` are changed. Curvature masks are
+        preserved, and invalid curvature values are left at their raw neutral
+        value rather than being treated as observations or transformed.
+        """
+        self._require_fitted()
+        transformed = copy(graph)
 
-        self._transform_columns(
-            x_chem, self.chem_indices, self.chem_mean, self.chem_scale
-        )
-
-        if self.dg_indices:
-            mean_tensor = torch.as_tensor(
-                self.dg_mean, dtype=x_dg.dtype, device=x_dg.device
+        for group, statistics in self.statistics.items():
+            values = getattr(graph, group, None)
+            output = _clone_feature_matrix(
+                values,
+                group=group,
             )
-            scale_tensor = torch.as_tensor(
-                self.dg_scale, dtype=x_dg.dtype, device=x_dg.device
+            full_columns = _get_full_feature_columns(self.config)[group]
+            _transform_matrix(
+                output,
+                full_columns=full_columns,
+                statistics=statistics,
+                group=group,
+                curvature_clip_limits=self.curvature_clip_limits,
             )
-            dg_values = (x_dg[:, self.dg_indices] - mean_tensor) / scale_tensor
+            setattr(transformed, group, output)
 
-            dg_local_indices = {
-                feature_index: local_index
-                for local_index, feature_index in enumerate(self.dg_indices)
-            }
-            for feature_index, mask_index in self.curvature_mask_pairs:
-                local_index = dg_local_indices[feature_index]
-                valid = x_dg[:, mask_index] > 0.5
-                dg_values[:, local_index] = torch.where(
-                    valid,
-                    dg_values[:, local_index],
-                    torch.zeros_like(dg_values[:, local_index]),
-                )
+        if hasattr(transformed, "x_chem") and hasattr(transformed, "x_dg"):
+            transformed.x = _concatenate_node_features(
+                transformed.x_chem,
+                transformed.x_dg,
+            )
+        # A transformed graph must never remain eligible for the raw cache.
+        # T6.7 validates this provenance marker before persistence.
+        transformed.normalization_state = "normalized"
+        return transformed
 
-            x_dg[:, self.dg_indices] = dg_values
+    def transform_graphs(self, graphs):
+        """Return transformed copies for every graph in ``graphs``."""
+        self._require_fitted()
+        if isinstance(graphs, (str, bytes)):
+            raise TypeError("graphs must be an iterable of graph objects.")
+        try:
+            return [self.transform_graph(graph) for graph in graphs]
+        except TypeError as exc:
+            raise TypeError("graphs must be an iterable of graph objects.") from exc
 
-        self._transform_columns(
-            edge_attr, self.edge_indices, self.edge_mean, self.edge_scale
+    def _require_fitted(self) -> None:
+        if not self.fitted:
+            raise RuntimeError("GraphFeatureNormalizer must be fitted before transforming.")
+
+    def to_dict(self) -> dict:
+        """Return a JSON-serializable representation of fitted statistics."""
+        self._require_fitted()
+        clipping_enabled = (
+            self.config.atomic_features.curvature_enabled
+            and self.curvature_clip_quantile is not None
         )
-
-        normalized.x_chem = x_chem
-        normalized.x_dg = x_dg
-        normalized.edge_attr = edge_attr
-        normalized.x = torch.cat((x_chem, x_dg), dim=1)
-
-        return normalized
-
-    def transform(self, graphs: list) -> list:
-        """Return normalized copies of a list of PyG graphs."""
-        return [self.transform_graph(graph) for graph in graphs]
-
-    def fit_transform(self, train_graphs: list) -> list:
-        """Fit on training graphs and return their normalized copies."""
-        return self.fit(train_graphs).transform(train_graphs)
-
-    def state_dict(self) -> dict:
-        """Return a serializable state to save alongside the model."""
         return {
-            "chemical_feature_names": self.chemical_feature_names,
-            "density_feature_names": self.density_feature_names,
-            "edge_feature_names": self.edge_feature_names,
-            "epsilon": self.epsilon,
-            "chem_mean": self.chem_mean.tolist(),
-            "chem_scale": self.chem_scale.tolist(),
-            "dg_mean": self.dg_mean.tolist(),
-            "dg_scale": self.dg_scale.tolist(),
-            "edge_mean": self.edge_mean.tolist(),
-            "edge_scale": self.edge_scale.tolist(),
+            "format_version": 2,
+            "graph_config_id": self.config.graph_config_id,
+            "curvature_clipping": {
+                "method": "symmetric_abs_quantile" if clipping_enabled else "none",
+                "quantile": self.curvature_clip_quantile if clipping_enabled else None,
+                "limits": dict(self.curvature_clip_limits),
+            },
+            "columns": {
+                group: list(names) for group, names in self.columns.items()
+            },
+            "statistics": {
+                group: {
+                    "columns": list(statistics.columns),
+                    "mean": statistics.mean.tolist(),
+                    "std": statistics.std.tolist(),
+                    "count": _json_count(statistics.count),
+                }
+                for group, statistics in self.statistics.items()
+            },
         }
 
-    def load_state_dict(self, state: dict) -> "GraphFeatureNormalizer":
-        """Restore a previously fitted normalizer."""
-        self.chemical_feature_names = state["chemical_feature_names"]
-        self.density_feature_names = state["density_feature_names"]
-        self.edge_feature_names = state["edge_feature_names"]
-        self.epsilon = state["epsilon"]
+    @classmethod
+    def from_dict(cls, config: GNNConfig, payload: dict) -> "GraphFeatureNormalizer":
+        """Restore fitted statistics from a dictionary and validate its schema."""
+        if not isinstance(config, GNNConfig):
+            raise TypeError("config must be a GNNConfig instance.")
+        if not isinstance(payload, dict):
+            raise TypeError("normalizer payload must be a dictionary.")
+        version = payload.get("format_version")
+        if version not in (1, 2):
+            raise ValueError("unsupported normalizer format version.")
 
-        self._set_feature_indices()
+        # Legacy v1 normalizers must keep their original, untrimmed scaling.
+        quantile: float | None = None
+        limits: dict[str, float] = {}
+        if version == 2:
+            clipping = payload.get("curvature_clipping")
+            if not isinstance(clipping, dict) or set(clipping) != {
+                "method", "quantile", "limits"
+            }:
+                raise ValueError("invalid curvature_clipping metadata.")
+            method = clipping["method"]
+            raw_limits = clipping["limits"]
+            if not isinstance(raw_limits, dict):
+                raise ValueError("curvature clipping limits must be a mapping.")
+            if method == "none":
+                if clipping["quantile"] is not None or raw_limits:
+                    raise ValueError("disabled curvature clipping must not have limits.")
+            elif method == "symmetric_abs_quantile":
+                if not config.atomic_features.curvature_enabled:
+                    raise ValueError("curvature clipping requires enabled curvature.")
+                quantile = clipping["quantile"]
+                if (
+                    isinstance(quantile, bool)
+                    or not isinstance(quantile, (int, float))
+                    or not np.isfinite(quantile)
+                    or not 0.0 < quantile <= 1.0
+                ):
+                    raise ValueError("invalid curvature clipping quantile.")
+                quantile = float(quantile)
+                expected = {
+                    name for name in get_scalable_feature_columns(config)["x_dg"]
+                    if _is_curvature_value(name)
+                }
+                if set(raw_limits) != expected:
+                    raise ValueError("curvature clipping limits do not match columns.")
+                for name, value in raw_limits.items():
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not np.isfinite(value)
+                        or value < 0.0
+                    ):
+                        raise ValueError(f"invalid curvature clipping limit for {name!r}.")
+                    limits[name] = float(value)
+            else:
+                raise ValueError("unsupported curvature clipping method.")
 
-        self.chem_mean = np.asarray(state["chem_mean"], dtype=np.float64)
-        self.chem_scale = np.asarray(state["chem_scale"], dtype=np.float64)
-        self.dg_mean = np.asarray(state["dg_mean"], dtype=np.float64)
-        self.dg_scale = np.asarray(state["dg_scale"], dtype=np.float64)
-        self.edge_mean = np.asarray(state["edge_mean"], dtype=np.float64)
-        self.edge_scale = np.asarray(state["edge_scale"], dtype=np.float64)
-        self.is_fitted = True
+        normalizer = cls.from_config(config, curvature_clip_quantile=quantile)
+        if payload.get("graph_config_id") != config.graph_config_id:
+            raise ValueError(
+                "normalizer graph_config_id is incompatible with config."
+            )
+        expected_columns = {
+            group: list(names) for group, names in normalizer.columns.items()
+        }
+        if payload.get("columns") != expected_columns:
+            raise ValueError("normalizer columns are incompatible with config.")
 
-        return self
+        raw_statistics = payload.get("statistics")
+        if not isinstance(raw_statistics, dict) or not raw_statistics:
+            raise ValueError("normalizer payload must contain statistics.")
+        statistics: dict[str, FeatureStatistics] = {}
+        for group, raw in raw_statistics.items():
+            if group not in normalizer.columns or not isinstance(raw, dict):
+                raise ValueError(f"invalid normalizer statistics for {group!r}.")
+            columns = tuple(raw.get("columns", ()))
+            if columns != normalizer.columns[group]:
+                raise ValueError(f"normalizer statistics columns mismatch for {group!r}.")
+            mean = _load_statistic_array(raw.get("mean"), group=group, name="mean")
+            std = _load_statistic_array(raw.get("std"), group=group, name="std")
+            if mean.shape != std.shape or mean.shape != (len(columns),):
+                raise ValueError(f"normalizer statistics shape mismatch for {group!r}.")
+            if not np.isfinite(mean).all() or not np.isfinite(std).all() or (std < 0).any():
+                raise ValueError(f"normalizer statistics are not finite for {group!r}.")
+            count = _load_count(raw.get("count"), expected_size=len(columns))
+            statistics[group] = FeatureStatistics(
+                columns=columns,
+                mean=mean,
+                std=std,
+                count=_collapse_counts(count),
+            )
+        expected_groups = {group for group, names in normalizer.columns.items() if names}
+        if set(statistics) != expected_groups:
+            raise ValueError("normalizer statistics groups are incompatible with config.")
+        normalizer.statistics = statistics
+        normalizer.curvature_clip_limits = limits
+        return normalizer
+
+    def save(self, path: str | Path) -> Path:
+        """Save fitted statistics as a versioned UTF-8 JSON artifact."""
+        target = Path(path)
+        target.write_text(
+            json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        return target
+
+    def save_json(self, path: str | Path) -> Path:
+        """Compatibility alias for :meth:`save`."""
+        return self.save(path)
+
+    @classmethod
+    def load(cls, path: str | Path, config: GNNConfig) -> "GraphFeatureNormalizer":
+        """Load a JSON statistics artifact for ``config``."""
+        source = Path(path)
+        try:
+            payload = json.loads(source.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid normalizer JSON: {source}") from exc
+        return cls.from_dict(config, payload)
+
+    @classmethod
+    def load_json(cls, path: str | Path, config: GNNConfig) -> "GraphFeatureNormalizer":
+        """Compatibility alias for :meth:`load`."""
+        return cls.load(path, config)
+
+
+def get_scalable_feature_columns(
+    config: GNNConfig,
+) -> dict[str, tuple[str, ...]]:
+    """Return the ordered raw columns eligible for numeric scaling.
+
+    The result is grouped by the tensors that own the columns. ``x`` is not
+    returned because it is the concatenation of ``x_chem`` and ``x_dg``;
+    later transforms can update those source tensors and rebuild ``x``.
+
+    Included columns are continuous or count-like numeric values:
+
+    * scalar chemical atom features in ``x_chem``;
+    * density and curvature values in ``x_dg``;
+    * distance and Gaussian RBF columns in ``edge_attr``.
+
+    Atomic numbers, one-hot columns, binary flags, and ``curvature_valid``
+    masks are deliberately excluded.
+    """
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+
+    atomic_config = config.atomic_features
+    x_chem = tuple(
+        feature_name
+        for enabled_field, feature_name in _SCALABLE_ATOM_SCALARS
+        if getattr(atomic_config, enabled_field)
+    )
+
+    density_names = get_density_feature_names(atomic_config)
+    x_dg = tuple(
+        feature_name
+        for feature_name in density_names
+        if feature_name.startswith(_SCALABLE_DG_PREFIXES)
+    )
+
+    edge_names: list[str] = []
+    if config.graph.include_distance:
+        edge_names.append("distance")
+    if config.graph.include_rbf:
+        edge_names.extend(
+            f"gaussian_rbf_center_{index}"
+            for index in range(config.graph.rbf_num_centers)
+        )
+
+    return {
+        "x_chem": x_chem,
+        "x_dg": x_dg,
+        "edge_attr": tuple(edge_names),
+    }
+
+
+def get_scalable_feature_names(
+    config: GNNConfig,
+) -> dict[str, tuple[str, ...]]:
+    """Compatibility alias for :func:`get_scalable_feature_columns`."""
+    return get_scalable_feature_columns(config)
+
+
+def _get_full_feature_columns(config: GNNConfig) -> dict[str, tuple[str, ...]]:
+    """Return full tensor schemas without importing RDKit or PyTorch."""
+    atomic_config = config.atomic_features
+    x_chem: list[str] = [
+        feature_name
+        for enabled_field, feature_name in _ALL_ATOM_SCALARS
+        if getattr(atomic_config, enabled_field)
+    ]
+    if atomic_config.include_hybridization:
+        x_chem.extend(
+            f"hybridization_{value}"
+            for value in atomic_config.hybridization_types
+        )
+    if atomic_config.include_chirality:
+        x_chem.extend(
+            f"chirality_{value}" for value in atomic_config.chirality_types
+        )
+    if atomic_config.include_cip:
+        x_chem.extend(f"cip_{value}" for value in atomic_config.cip_types)
+
+    edge_attr = list(_BOND_FEATURE_NAMES) if config.graph.include_bond_features else []
+    if config.graph.include_distance:
+        edge_attr.append("distance")
+    if config.graph.include_rbf:
+        edge_attr.extend(
+            f"gaussian_rbf_center_{index}"
+            for index in range(config.graph.rbf_num_centers)
+        )
+    return {
+        "x_chem": tuple(x_chem),
+        "x_dg": get_density_feature_names(atomic_config),
+        "edge_attr": tuple(edge_attr),
+    }
+
+
+def _is_curvature_value(name: str) -> bool:
+    """Return whether a DG column is a masked curvature value."""
+    return name.startswith(("H_", "K_", "kappa_min_", "kappa_max_"))
+
+
+def _curvature_mask_name(name: str) -> str:
+    """Return the validity-mask column paired with one curvature value."""
+    for prefix in ("H_", "K_", "kappa_min_", "kappa_max_"):
+        if name.startswith(prefix):
+            return f"curvature_valid_{name[len(prefix):]}"
+    raise ValueError(f"not a curvature value column: {name!r}")
+
+
+def _collapse_counts(counts: np.ndarray) -> int | np.ndarray:
+    """Keep a scalar count when every selected column has the same count."""
+    if np.all(counts == counts[0]):
+        return int(counts[0])
+    return counts
+
+
+def _json_count(count: int | np.ndarray) -> int | list[int]:
+    """Convert a scalar or per-column count to JSON-native values."""
+    if isinstance(count, np.ndarray):
+        return [int(value) for value in count.tolist()]
+    return int(count)
+
+
+def _load_statistic_array(value, *, group: str, name: str) -> np.ndarray:
+    """Load one one-dimensional finite statistic vector."""
+    try:
+        array = np.asarray(value, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid {name} statistics for {group!r}.") from exc
+    if array.ndim != 1:
+        raise ValueError(f"{name} statistics for {group!r} must be one-dimensional.")
+    return array
+
+
+def _load_count(value, *, expected_size: int) -> np.ndarray:
+    """Load and validate scalar/per-column observation counts."""
+    if isinstance(value, bool):
+        raise ValueError("normalizer count must be a non-negative integer.")
+    if isinstance(value, (int, np.integer)):
+        counts = np.full(expected_size, int(value), dtype=int)
+    else:
+        try:
+            counts = np.asarray(value, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("normalizer count must be an integer or list.") from exc
+        if counts.ndim != 1 or counts.shape != (expected_size,):
+            raise ValueError("normalizer count list has an invalid shape.")
+        if not np.isfinite(counts).all() or not np.equal(counts, counts.astype(int)).all():
+            raise ValueError("normalizer count must contain integers.")
+        counts = counts.astype(int)
+    if (counts < 1).any():
+        raise ValueError("normalizer count must be positive.")
+    return counts
+
+
+def _clone_feature_matrix(value, *, group: str):
+    """Clone a graph matrix while retaining its tensor/array implementation."""
+    if value is None:
+        raise ValueError(f"graph is missing required field {group!r}.")
+    if hasattr(value, "clone"):
+        return value.clone()
+    try:
+        return np.asarray(value, dtype=np.float64).copy()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"graph field {group!r} must be numeric.") from exc
+
+
+def _transform_matrix(
+    output,
+    *,
+    full_columns: tuple[str, ...],
+    statistics: FeatureStatistics,
+    group: str,
+    curvature_clip_limits: dict[str, float] | None = None,
+) -> None:
+    """Apply one group's statistics in place to a cloned matrix."""
+    if output.ndim != 2 or output.shape[1] != len(full_columns):
+        raise ValueError(
+            f"graph field {group!r} has shape {tuple(output.shape)}; expected "
+            f"[N, {len(full_columns)}]."
+        )
+    scales = np.where(statistics.std > 0.0, statistics.std, 1.0)
+    for statistic_index, column_name in enumerate(statistics.columns):
+        column_index = full_columns.index(column_name)
+        valid_rows = None
+        if group == "x_dg" and _is_curvature_value(column_name):
+            mask_index = full_columns.index(_curvature_mask_name(column_name))
+            valid_rows = _column_as_numpy(output[:, mask_index]).astype(bool)
+        values = _column_as_numpy(output[:, column_index])
+        if valid_rows is None:
+            valid_rows = np.ones(values.shape[0], dtype=bool)
+        if not np.isfinite(values[valid_rows]).all():
+            raise ValueError(
+                f"graph field {group!r} contains NaN or infinite values in "
+                f"column {column_name!r}."
+            )
+        if group == "x_dg" and curvature_clip_limits and column_name in curvature_clip_limits:
+            limit = curvature_clip_limits[column_name]
+            values = np.clip(values, -limit, limit)
+        normalized = (values - statistics.mean[statistic_index]) / scales[statistic_index]
+        _assign_column_values(output, column_index, normalized, valid_rows)
+
+
+def _column_as_numpy(values) -> np.ndarray:
+    """Convert a one-dimensional tensor/array view for validation and masks."""
+    if hasattr(values, "detach"):
+        values = values.detach().cpu().numpy()
+    return np.asarray(values, dtype=np.float64)
+
+
+def _assign_column_values(output, column_index: int, values: np.ndarray, rows: np.ndarray) -> None:
+    """Assign normalized values to either a NumPy or PyTorch matrix."""
+    if hasattr(output, "new_tensor"):
+        output[rows, column_index] = output.new_tensor(values[rows])
+    else:
+        output[rows, column_index] = values[rows]
+
+
+def _concatenate_node_features(x_chem, x_dg):
+    """Rebuild the public ``x`` field from its transformed source tensors."""
+    if hasattr(x_chem, "new_tensor"):
+        import torch
+
+        return torch.cat((x_chem, x_dg), dim=1)
+    return np.concatenate((x_chem, x_dg), axis=1)
+
+
+def _as_float_matrix(value, *, group: str, graph_index: int) -> np.ndarray:
+    """Convert a graph tensor/array to a finite-checkable 2-D float matrix."""
+    if value is None:
+        raise ValueError(
+            f"graph {graph_index} is missing required field {group!r}."
+        )
+    if hasattr(value, "detach"):
+        value = value.detach().cpu().numpy()
+    try:
+        matrix = np.asarray(value, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"graph {graph_index} field {group!r} must be numeric."
+        ) from exc
+    if matrix.ndim != 2:
+        raise ValueError(
+            f"graph {graph_index} field {group!r} must be a 2-D matrix; "
+            f"got shape {matrix.shape}."
+        )
+    return matrix

@@ -1,211 +1,398 @@
-"""Atom-centred G6 density and curvature features for the G7 GNN.
+"""Names and schema for local density/DG node features in G7."""
 
-Each atom has one channel per *source* element (C, N, O, ..., Other),
-for each density type and kernel configuration. The target element is
-already represented by the atom's atomic number in atom_features.py.
-
-The calculations reuse the G6 field derivatives and curvature formulas;
-there is no aggregation into molecular statistics.
-"""
+from __future__ import annotations
 
 import numpy as np
-from rdkit import Chem
 
-from .config import GNNConfig
-from ..features.dg_gl_features import (
-    density_field_derivatives,
-    get_vdw_radii,
-    get_gasteiger_charges,
-    compute_principal_curvatures,
+from .config import AtomicFeaturesConfig
+
+
+_CURVATURE_FEATURE_NAMES = (
+    "H",
+    "K",
+    "kappa_min",
+    "kappa_max",
+    "curvature_valid",
 )
-from ..features.curvature_features import mean_curvature, gaussian_curvature
+
+_CURVATURE_VALUE_NAMES = (
+    "H",
+    "K",
+    "kappa_min",
+    "kappa_max",
+)
 
 
-CURVATURE_NAMES = ("H", "K", "kappa_min", "kappa_max")
-
-
-def _float_label(value: float) -> str:
-    return f"{float(value):g}".replace(".", "p").replace("-", "m")
-
-
-def _source_elements(config: GNNConfig) -> tuple[str, ...]:
-    geometry = config.atomic_features
-    return (*geometry.elements, geometry.other_label)
-
-
-def _channel_feature_names(config: GNNConfig) -> tuple[str, ...]:
-    geometry = config.atomic_features
-    names = []
-
-    if geometry.include_density:
-        names.append("density")
-
-    if geometry.include_curvature:
-        names.extend(CURVATURE_NAMES)
-        if geometry.include_validity_masks:
-            names.append("valid")
-
-    return tuple(names)
-
-
-def get_density_feature_names(config: GNNConfig) -> list[str]:
-    """Return the ordered names of G6-derived atomic features."""
-    geometry = config.atomic_features
-    properties = _channel_feature_names(config)
-    names = []
-
-    for density_type in geometry.density_types:
-        for order, tau in geometry.kernel_configs:
-            for source in _source_elements(config):
-                prefix = (
-                    f"g6_{density_type}_from_{source}_"
-                    f"{geometry.kernel}_order{_float_label(order)}_"
-                    f"tau{_float_label(tau)}"
-                )
-                names.extend(f"{prefix}_{name}" for name in properties)
-
-    return names
-
-
-def _transform(values: np.ndarray, config: GNNConfig) -> np.ndarray:
-    """Compress extreme geometric values without changing their sign."""
-    if config.atomic_features.geometry_transform == "signed_log1p":
+def _apply_numeric_transform(
+    values: np.ndarray,
+    transform: str,
+) -> np.ndarray:
+    """Apply a configured transform to continuous DG values only."""
+    values = np.asarray(values, dtype=float)
+    if transform == "identity":
+        return values
+    if transform == "signed_log1p":
         return np.sign(values) * np.log1p(np.abs(values))
-    return values
+    raise ValueError(f"Unsupported density transform: {transform!r}.")
+
+
+def _source_channels(config: AtomicFeaturesConfig) -> tuple[str, ...]:
+    """Return configured source-element channels, including ``Other``."""
+    return (*config.density_elements, config.other_label)
+
+
+def _kernel_label(config: AtomicFeaturesConfig, kernel_index: int) -> str:
+    """Return the stable name fragment for one configured DG kernel."""
+    return f"{config.dg_kernel}_{kernel_index}"
+
+
+def _load_g6_derivative_primitives():
+    """Load the analytical G6 derivative primitives without duplicating them."""
+    from src.features.dg_gl_features import (
+        density_field_derivatives as g6_density_field_derivatives,
+        radial_kernel_derivatives as g6_radial_kernel_derivatives,
+    )
+
+    return g6_radial_kernel_derivatives, g6_density_field_derivatives
+
+
+def radial_kernel_derivatives(
+    distances: np.ndarray,
+    scales: np.ndarray,
+    kernel: str,
+    order: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Reuse the G6 radial kernel and first-two-derivative implementation."""
+    g6_radial_kernel_derivatives, _ = _load_g6_derivative_primitives()
+    return g6_radial_kernel_derivatives(
+        distances=distances,
+        scales=scales,
+        kernel=kernel,
+        order=order,
+    )
+
+
+def density_field_derivatives(
+    evaluation_coords: np.ndarray,
+    source_coords: np.ndarray,
+    source_weights: np.ndarray,
+    pair_scales: np.ndarray,
+    allowed_mask: np.ndarray,
+    kernel: str,
+    order: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Reuse the G6 weighted density, gradient, and Hessian implementation."""
+    _, g6_density_field_derivatives = _load_g6_derivative_primitives()
+    return g6_density_field_derivatives(
+        evaluation_coords=evaluation_coords,
+        source_coords=source_coords,
+        source_weights=source_weights,
+        pair_scales=pair_scales,
+        allowed_mask=allowed_mask,
+        kernel=kernel,
+        order=order,
+    )
+
+
+def _density_from_geometry(
+    coords: np.ndarray,
+    mapped_symbols: np.ndarray,
+    atomic_radii: np.ndarray,
+    atom_weights: np.ndarray,
+    config: AtomicFeaturesConfig,
+) -> np.ndarray:
+    """Build the configured per-atom density columns for one weight type.
+
+    ``atom_weights`` is either one per atom for number density or the
+    corresponding Gasteiger charge for charge density. Curvature, validity
+    masks, and numeric transformations belong to later tasks.
+    """
+    coords = np.asarray(coords, dtype=float)
+    mapped_symbols = np.asarray(mapped_symbols)
+    atomic_radii = np.asarray(atomic_radii, dtype=float)
+    atom_weights = np.asarray(atom_weights, dtype=float)
+
+    n_atoms = len(coords)
+    columns: list[np.ndarray] = []
+
+    for source_element in _source_channels(config):
+        source_indices = np.flatnonzero(mapped_symbols == source_element)
+
+        for order, tau in config.dg_kernel_configs:
+            if source_indices.size == 0:
+                columns.append(np.zeros(n_atoms, dtype=float))
+                continue
+
+            source_coords = coords[source_indices]
+            source_radii = atomic_radii[source_indices]
+            source_weights = atom_weights[source_indices]
+
+            differences = (
+                coords[:, None, :]
+                - source_coords[None, :, :]
+            )
+            distances = np.linalg.norm(differences, axis=2)
+            pair_radius_sums = (
+                atomic_radii[:, None]
+                + source_radii[None, :]
+            )
+
+            # Keep the G6 geometric exclusion: self/covalent-range pairs do
+            # not contribute to a local density channel.
+            allowed_mask = distances > pair_radius_sums
+            pair_scales = tau * pair_radius_sums
+
+            density, _, _ = density_field_derivatives(
+                evaluation_coords=coords,
+                source_coords=source_coords,
+                source_weights=source_weights,
+                pair_scales=pair_scales,
+                allowed_mask=allowed_mask,
+                kernel=config.dg_kernel,
+                order=order,
+            )
+            columns.append(np.asarray(density, dtype=float))
+
+    if not columns:
+        return np.empty((n_atoms, 0), dtype=float)
+
+    return np.column_stack(columns)
+
+
+def _curvature_from_geometry(
+    coords: np.ndarray,
+    mapped_symbols: np.ndarray,
+    atomic_radii: np.ndarray,
+    atom_weights: np.ndarray,
+    config: AtomicFeaturesConfig,
+) -> np.ndarray:
+    """Build per-atom curvature values for one density weight type.
+
+    G6 evaluates one target element at a time. The target-wise results are
+    placed back into the original atom order so each output column remains a
+    node feature. Validity masks are propagated from G6 and invalid curvature
+    values are replaced with the configured neutral value.
+    """
+    from src.features.dg_gl_features import (
+        element_interactive_curvature_at_atoms,
+    )
+
+    coords = np.asarray(coords, dtype=float)
+    mapped_symbols = np.asarray(mapped_symbols)
+    atomic_radii = np.asarray(atomic_radii, dtype=float)
+    atom_weights = np.asarray(atom_weights, dtype=float)
+    n_atoms = len(coords)
+    target_elements = tuple(dict.fromkeys(mapped_symbols.tolist()))
+    columns: list[np.ndarray] = []
+
+    for source_element in _source_channels(config):
+        for order, tau in config.dg_kernel_configs:
+            values_by_name = {
+                name: np.full(n_atoms, np.nan, dtype=float)
+                for name in _CURVATURE_VALUE_NAMES
+            }
+            values_by_name["curvature_valid"] = np.zeros(
+                n_atoms,
+                dtype=float,
+            )
+
+            for target_element in target_elements:
+                target_indices = np.flatnonzero(
+                    mapped_symbols == target_element
+                )
+                curvature = element_interactive_curvature_at_atoms(
+                    coords=coords,
+                    mapped_symbols=mapped_symbols,
+                    atomic_radii=atomic_radii,
+                    atom_weights=atom_weights,
+                    target_element=target_element,
+                    source_element=source_element,
+                    kernel=config.dg_kernel,
+                    order=order,
+                    tau=tau,
+                )
+
+                for name in _CURVATURE_VALUE_NAMES:
+                    values_by_name[name][target_indices] = curvature[name]
+                values_by_name["curvature_valid"][target_indices] = (
+                    np.asarray(curvature["valid"], dtype=float)
+                )
+
+            valid_mask = values_by_name["curvature_valid"].astype(bool)
+            for name in _CURVATURE_VALUE_NAMES:
+                values = values_by_name[name]
+                values[~valid_mask] = config.curvature_neutral_value
+
+            columns.extend(
+                values_by_name[name]
+                for name in _CURVATURE_FEATURE_NAMES
+            )
+
+    if not columns:
+        return np.empty((n_atoms, 0), dtype=float)
+
+    return np.column_stack(columns)
+
+
+def _validate_density_feature_matrix(
+    features: np.ndarray,
+    n_atoms: int,
+    config: AtomicFeaturesConfig,
+) -> np.ndarray:
+    """Validate the public ``x_dg`` shape and numeric domain."""
+    expected_shape = (n_atoms, len(get_density_feature_names(config)))
+    if features.ndim != 2 or features.shape != expected_shape:
+        raise ValueError(
+            "density features must have shape "
+            f"{expected_shape}; got {features.shape}."
+        )
+    if not np.all(np.isfinite(features)):
+        raise ValueError("density features must contain only finite values.")
+    return features
 
 
 def build_density_features(
-    mol: Chem.Mol,
+    mol,
     conf_id: int,
-    config: GNNConfig,
+    config: AtomicFeaturesConfig,
 ) -> np.ndarray:
-    """Calculate G6-derived geometry for every atom of a 3D conformer.
+    """Return local per-atom density features as ``[N, F_dg]``.
 
-    Returns
-    -------
-    x_dg : np.ndarray, shape (n_atoms, n_dg_features), dtype float32
-        Per-atom density, mean/Gaussian/principal curvatures and validity
-        flags, ordered as in get_density_feature_names(config).
-
-    Notes
-    -----
-    - G6 exclusion: d_ij > r_vdw_i + r_vdw_j + sigma.
-    - Pair length: eta_ij = tau * (r_vdw_i + r_vdw_j).
-    - Curvature is invalid when |grad(rho)| is below the configured
-      absolute/relative threshold; invalid curvatures become zero and
-      their validity flag is zero.
-    - No normalization is fitted here; do that only on training data.
+    Coordinates and van der Waals radii follow the existing G6 helpers, and
+    density values use the shared analytical G6 derivative implementation.
+    Number and optional charge density are supported here. When enabled,
+    curvature values and their validity masks are emitted per local source
+    channel; invalid curvature values use the configured neutral value.
+    Continuous values use the configured numeric transformation, while
+    ``curvature_valid`` remains an untransformed binary feature.
     """
-    geometry = config.atomic_features
-    n_atoms = mol.GetNumAtoms()
-    property_names = _channel_feature_names(config)
+    if not isinstance(config, AtomicFeaturesConfig):
+        raise TypeError("config must be an AtomicFeaturesConfig instance.")
 
-    if not property_names:
-        return np.empty((n_atoms, 0), dtype=np.float32)
+    n_atoms = int(mol.GetNumAtoms())
+    if not config.density_enabled:
+        return _validate_density_feature_matrix(
+            np.empty((n_atoms, 0), dtype=np.float32),
+            n_atoms=n_atoms,
+            config=config,
+        )
 
-    coords = np.asarray(mol.GetConformer(conf_id).GetPositions(), dtype=float)
-    if not np.isfinite(coords).all():
-        raise ValueError("Non-finite conformer coordinates")
+    from src.features.descriptors_3d import get_coordinates
+    from src.features.dg_gl_features import get_vdw_radii
+    from src.features.density_features import get_mapped_atom_symbols
 
-    radii = get_vdw_radii(mol)
-    symbols = np.asarray([atom.GetSymbol() for atom in mol.GetAtoms()])
-    source_elements = _source_elements(config)
-    mapped_symbols = np.where(
-        np.isin(symbols, geometry.elements),
-        symbols,
-        geometry.other_label,
+    coords = get_coordinates(mol=mol, conf_id=conf_id)
+    mapped_symbols = get_mapped_atom_symbols(
+        mol=mol,
+        elements=list(config.density_elements),
+        other_label=config.other_label,
+    )
+    atomic_radii = get_vdw_radii(mol=mol)
+
+    weights_by_type = {
+        "number": np.ones(n_atoms, dtype=float),
+    }
+    if "charge" in config.density_types:
+        from src.features.dg_gl_features import get_gasteiger_charges
+
+        weights_by_type["charge"] = get_gasteiger_charges(mol=mol)
+
+    density_columns: list[np.ndarray] = []
+    for density_type in config.density_types:
+        atom_weights = weights_by_type[density_type]
+        density_matrix = _density_from_geometry(
+            coords=coords,
+            mapped_symbols=mapped_symbols,
+            atomic_radii=atomic_radii,
+            atom_weights=atom_weights,
+            config=config,
+        )
+        density_matrix = _apply_numeric_transform(
+            density_matrix,
+            config.density_transform,
+        )
+        curvature_matrix = (
+            _curvature_from_geometry(
+                coords=coords,
+                mapped_symbols=mapped_symbols,
+                atomic_radii=atomic_radii,
+                atom_weights=atom_weights,
+                config=config,
+            )
+            if config.curvature_enabled
+            else None
+        )
+
+        if curvature_matrix is None:
+            density_columns.extend(density_matrix.T)
+        else:
+            n_channels = len(_source_channels(config)) * len(
+                config.dg_kernel_configs
+            )
+            for channel_index in range(n_channels):
+                curvature_start = channel_index * len(_CURVATURE_FEATURE_NAMES)
+                for value_offset in range(len(_CURVATURE_VALUE_NAMES)):
+                    column_index = curvature_start + value_offset
+                    curvature_matrix[:, column_index] = _apply_numeric_transform(
+                        curvature_matrix[:, column_index],
+                        config.density_transform,
+                    )
+            for channel_index in range(n_channels):
+                density_columns.append(density_matrix[:, channel_index])
+                curvature_start = channel_index * len(_CURVATURE_FEATURE_NAMES)
+                curvature_end = curvature_start + len(_CURVATURE_FEATURE_NAMES)
+                density_columns.extend(
+                    curvature_matrix[:, curvature_start:curvature_end].T
+                )
+
+    if not density_columns:
+        density = np.empty((n_atoms, 0), dtype=float)
+    else:
+        density = np.column_stack(density_columns)
+
+    features = np.asarray(density, dtype=np.float32)
+    return _validate_density_feature_matrix(
+        features,
+        n_atoms=n_atoms,
+        config=config,
     )
 
-    weights_by_type = {"number": np.ones(n_atoms, dtype=float)}
-    if "charge" in geometry.density_types:
-        weights_by_type["charge"] = get_gasteiger_charges(mol)
 
-    feature_columns = []
+def get_density_feature_names(
+    config: AtomicFeaturesConfig,
+) -> tuple[str, ...]:
+    """Return the ordered local ``x_dg`` feature names for ``config``.
 
-    for density_type in geometry.density_types:
-        weights = weights_by_type[density_type]
+    Features are grouped by density type, source-element channel, and DG
+    kernel configuration. The ``Other`` channel is always appended to the
+    configured element vocabulary because it is reserved for unlisted source
+    elements. Density values use ``rho``; when curvature is enabled, the
+    corresponding node-local channels are ``H``, ``K``, ``kappa_min``,
+    ``kappa_max``, and ``curvature_valid``.
 
-        for order, tau in geometry.kernel_configs:
-            for source in source_elements:
-                source_idx = np.flatnonzero(mapped_symbols == source)
+    This task defines only the schema. It does not evaluate density, derive
+    curvature, replace invalid values, or apply numeric transformations.
+    """
+    if not isinstance(config, AtomicFeaturesConfig):
+        raise TypeError("config must be an AtomicFeaturesConfig instance.")
 
-                if source_idx.size == 0:
-                    feature_columns.append(
-                        np.zeros((n_atoms, len(property_names)), dtype=float)
-                    )
-                    continue
+    if not config.density_enabled and not config.curvature_enabled:
+        return ()
 
-                differences = (
-                    coords[:, None, :] - coords[source_idx][None, :, :]
+    names: list[str] = []
+    for density_type in config.density_types:
+        for source_element in _source_channels(config):
+            for kernel_index, _ in enumerate(config.dg_kernel_configs):
+                channel = (
+                    f"{density_type}_from_{source_element}_"
+                    f"kernel_{_kernel_label(config, kernel_index)}"
                 )
-                distances = np.linalg.norm(differences, axis=2)
-                radius_sums = radii[:, None] + radii[source_idx][None, :]
-                allowed = distances > (radius_sums + geometry.sigma_angstrom)
-                pair_scales = tau * radius_sums
-
-                density, gradient, hessian = density_field_derivatives(
-                    evaluation_coords=coords,
-                    source_coords=coords[source_idx],
-                    source_weights=weights[source_idx],
-                    pair_scales=pair_scales,
-                    allowed_mask=allowed,
-                    kernel=geometry.kernel,
-                    order=order,
-                )
-
-                features = {}
-                if geometry.include_density:
-                    features["density"] = _transform(density, config)
-
-                if geometry.include_curvature:
-                    n_eligible = allowed.sum(axis=1)
-                    effective_scale = np.divide(
-                        (pair_scales * allowed).sum(axis=1),
-                        n_eligible,
-                        out=np.ones(n_atoms, dtype=float),
-                        where=n_eligible > 0,
-                    )
-                    gradient_norm = np.linalg.norm(gradient, axis=1)
-                    threshold = np.maximum(
-                        geometry.gradient_epsilon,
-                        geometry.relative_gradient_epsilon
-                        * np.abs(density) / effective_scale,
+                if config.density_enabled:
+                    names.append(f"rho_{channel}")
+                if config.curvature_enabled:
+                    names.extend(
+                        f"{feature_name}_{channel}"
+                        for feature_name in _CURVATURE_FEATURE_NAMES
                     )
 
-                    H, valid_H = mean_curvature(
-                        gradient, hessian,
-                        gradient_epsilon=geometry.gradient_epsilon,
-                    )
-                    K, valid_K = gaussian_curvature(
-                        gradient, hessian,
-                        gradient_epsilon=geometry.gradient_epsilon,
-                    )
-
-                    valid = (
-                        (gradient_norm > threshold)
-                        & valid_H
-                        & valid_K
-                        & np.isfinite(H)
-                        & np.isfinite(K)
-                    )
-                    kappa_min, kappa_max, valid = compute_principal_curvatures(
-                        H, K, valid,
-                    )
-
-                    for name, values in zip(
-                        CURVATURE_NAMES, (H, K, kappa_min, kappa_max)
-                    ):
-                        # Undefined curvature is represented by value=0,
-                        # with its corresponding validity flag kept separate.
-                        features[name] = _transform(
-                            np.where(valid, values, 0.0), config
-                        )
-
-                    if geometry.include_validity_masks:
-                        features["valid"] = valid.astype(float)
-
-                feature_columns.append(
-                    np.column_stack([features[name] for name in property_names])
-                )
-
-    return np.concatenate(feature_columns, axis=1).astype(np.float32)
+    return tuple(names)
