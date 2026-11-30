@@ -15,7 +15,7 @@ The project currently includes:
 - raw graph generation and training with smoke and full-run modes;
 - scaffold-aware validation and comparison utilities.
 
-The G7 implementation is still experimental. Comparison persistence and evaluation figures are implemented in notebook 09, but T11.13–T11.15 remain unvalidated in the task ledger. Geometric invariance and integration checks in phase 12 also remain pending. The repository is not a production-ready ADMET prediction system.
+Phase 11 is complete and validated: notebook 09 runs end to end, saves evaluation and comparison results, and presents the performance, coverage, paired differences, generalization gaps, and residual analyses. The remaining work focuses on geometric invariance verification and the inference layer for new molecules, including applicability-domain assessment and predictive uncertainty. The repository remains a research project rather than a production-ready ADMET prediction system.
 
 ## Project vision
 
@@ -328,7 +328,7 @@ data/results/comparison/
 └── paired_seed_differences.csv
 ```
 
-The comparison CSV writer is present in notebook 09, but T11.13 is still unchecked in `docs/gnn/tasks.md`; these paths describe implemented outputs, not confirmation of a completed run. Tables and figures are also present, with real-data validation pending under T11.14–T11.15.
+Phase 11 includes validated persistence of the comparison CSV files, end-to-end execution of notebook 09, and the evaluation tables and figures. These outputs support comparison of GNN and classical models on compatible seeds and splits, including native coverage and common-row comparisons.
 
 Normalizers are fitted on training graphs only. Cache and experiment identifiers must encode the relevant graph or training configuration so incompatible artifacts are rejected rather than silently reused.
 
@@ -352,32 +352,34 @@ Permutation importance, SHAP, global feature importance, and local explanations 
 
 ## Roadmap
 
-### Completed or implemented
+### Completed
 
 - AqSolDB acquisition and exploration;
 - scaffold-aware classical baselines;
 - G0–G6 molecular and geometric representations;
 - G7 configuration, atom/edge features, density/curvature features, graph construction, cache, normalization, and GINE model;
-- raw graph generation and smoke/full training orchestration (T10.15 is marked complete in the task ledger; runtime validation is assigned to the user's local environment).
+- raw graph generation and smoke/full training orchestration;
+- phase 11 evaluation: checkpoint loading, train/validation predictions, metrics, coverage, comparison with classical models, paired seed differences, generalization gaps, and residual analysis;
+- comparison-result persistence and end-to-end execution of notebook 09, including validated tables and figures.
 
-### Remaining G7 work
+### Remaining work: invariance and inference
 
-- validate the implemented comparison writer under `data/results/comparison/` (T11.13 remains unchecked);
-- execute and verify `09_gnn_evaluation.ipynb` end to end;
-- validate the implemented evaluation tables and figures with real data (T11.15);
-- verify translation, rotation, and coherent graph-permutation invariances;
-- complete checkpoint/normalizer roundtrip and full GNN integration checks;
-- compare engineered G0–G6 representations with learned G7 representations on compatible splits.
+- verify invariance to translation, rotation, and coherent graph permutation;
+- provide a reusable inference workflow for new SMILES, from input validation and conformer/graph generation to predictions using saved checkpoints and train-fitted normalizers;
+- assess the applicability domain of new molecules relative to the training chemical space;
+- estimate and report predictive uncertainty and confidence;
+- expose predictions, applicability-domain information, and uncertainty through a consistent molecule-level interface.
 
-### Longer-term work
+The existing model `forward()` and evaluation code provide prediction components. The reusable new-molecule inference workflow and applicability-domain/uncertainty reporting remain to be developed.
+
+### Longer-term research directions
 
 - combinations of conventional 2D and geometric representations, and analysis of their complementary signal;
 - permutation importance, SHAP, and molecule-level interpretation;
 - multiple-conformer representations;
 - equivariant E(3)/SE(3) models;
-- uncertainty and applicability-domain estimation;
 - additional ADMET regression and classification endpoints;
-- unified molecule-level ADMET prediction interface.
+- extension of the inference interface to a broader multi-endpoint ADMET profile.
 
 ## Documentation
 
