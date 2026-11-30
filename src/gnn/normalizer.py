@@ -82,26 +82,40 @@ class FeatureStatistics:
 
 @dataclass
 class GraphFeatureNormalizer:
-    """Train-fitted statistics for the columns selected by T7.1.
+    """Train-fitted scaling with optional train-only robust curvature clipping.
 
-    ``fit`` consumes the supplied graphs as training data and stores
-    statistics. Transform methods return copied graphs and never mutate the
-    input objects.
+    The default symmetric absolute-value 99.9th-percentile cap is applied
+    only to valid H/K/principal-curvature observations when curvature is
+    enabled. Raw graph tensors are never modified.
     """
 
     config: GNNConfig
+    curvature_clip_quantile: float | None = 0.999
     columns: dict[str, tuple[str, ...]] = field(init=False)
     statistics: dict[str, FeatureStatistics] = field(default_factory=dict)
+    curvature_clip_limits: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, GNNConfig):
-            raise TypeError("config must be a GNNConfig instance.")
+            raise TypeError("config must be an instance of GNNConfig.")
+        quantile = self.curvature_clip_quantile
+        if quantile is not None:
+            if (
+                isinstance(quantile, bool)
+                or not isinstance(quantile, (int, float))
+                or not np.isfinite(quantile)
+                or not 0.0 < quantile <= 1.0
+            ):
+                raise ValueError("curvature_clip_quantile must be in (0, 1] or None.")
+            self.curvature_clip_quantile = float(quantile)
         self.columns = get_scalable_feature_columns(self.config)
 
     @classmethod
-    def from_config(cls, config: GNNConfig) -> "GraphFeatureNormalizer":
-        """Create an unfitted normalizer for ``config``."""
-        return cls(config=config)
+    def from_config(
+        cls, config: GNNConfig, *, curvature_clip_quantile: float | None = 0.999
+    ) -> "GraphFeatureNormalizer":
+        """Create an unfitted normalizer; pass None for legacy z-score scaling."""
+        return cls(config=config, curvature_clip_quantile=curvature_clip_quantile)
 
     @property
     def fitted(self) -> bool:
@@ -173,6 +187,12 @@ class GraphFeatureNormalizer:
                         values_by_group[group][column_index].append(column_values)
 
         fitted: dict[str, FeatureStatistics] = {}
+        clip_limits: dict[str, float] = {}
+        clip_quantile = (
+            self.curvature_clip_quantile
+            if self.config.atomic_features.curvature_enabled
+            else None
+        )
         for group, selected_names in self.columns.items():
             if not selected_names:
                 continue
@@ -185,12 +205,20 @@ class GraphFeatureNormalizer:
                         f"no valid observations available for {group!r} "
                         f"column {column_name!r}."
                     )
-                column_values.append(
-                    np.concatenate(observations, axis=0).astype(
-                        np.float64,
-                        copy=False,
-                    )
+                values = np.concatenate(observations, axis=0).astype(
+                    np.float64, copy=False
                 )
+                if (
+                    group == "x_dg"
+                    and _is_curvature_value(column_name)
+                    and clip_quantile is not None
+                ):
+                    # The mask has already filtered out invalid observations.
+                    # Only train determines this cap; other splits reuse it.
+                    limit = float(np.quantile(np.abs(values), clip_quantile))
+                    clip_limits[column_name] = limit
+                    values = np.clip(values, -limit, limit)
+                column_values.append(values)
             means = np.array([np.mean(values) for values in column_values])
             stds = np.array([np.std(values, ddof=0) for values in column_values])
             counts = np.array([values.size for values in column_values], dtype=int)
@@ -201,6 +229,7 @@ class GraphFeatureNormalizer:
                 count=_collapse_counts(counts),
             )
         self.statistics = fitted
+        self.curvature_clip_limits = clip_limits
         return self
 
     def transform_graph(self, graph):
@@ -225,6 +254,7 @@ class GraphFeatureNormalizer:
                 full_columns=full_columns,
                 statistics=statistics,
                 group=group,
+                curvature_clip_limits=self.curvature_clip_limits,
             )
             setattr(transformed, group, output)
 
@@ -255,9 +285,18 @@ class GraphFeatureNormalizer:
     def to_dict(self) -> dict:
         """Return a JSON-serializable representation of fitted statistics."""
         self._require_fitted()
+        clipping_enabled = (
+            self.config.atomic_features.curvature_enabled
+            and self.curvature_clip_quantile is not None
+        )
         return {
-            "format_version": 1,
+            "format_version": 2,
             "graph_config_id": self.config.graph_config_id,
+            "curvature_clipping": {
+                "method": "symmetric_abs_quantile" if clipping_enabled else "none",
+                "quantile": self.curvature_clip_quantile if clipping_enabled else None,
+                "limits": dict(self.curvature_clip_limits),
+            },
             "columns": {
                 group: list(names) for group, names in self.columns.items()
             },
@@ -279,10 +318,57 @@ class GraphFeatureNormalizer:
             raise TypeError("config must be a GNNConfig instance.")
         if not isinstance(payload, dict):
             raise TypeError("normalizer payload must be a dictionary.")
-        if payload.get("format_version") != 1:
+        version = payload.get("format_version")
+        if version not in (1, 2):
             raise ValueError("unsupported normalizer format version.")
 
-        normalizer = cls.from_config(config)
+        # Legacy v1 normalizers must keep their original, untrimmed scaling.
+        quantile: float | None = None
+        limits: dict[str, float] = {}
+        if version == 2:
+            clipping = payload.get("curvature_clipping")
+            if not isinstance(clipping, dict) or set(clipping) != {
+                "method", "quantile", "limits"
+            }:
+                raise ValueError("invalid curvature_clipping metadata.")
+            method = clipping["method"]
+            raw_limits = clipping["limits"]
+            if not isinstance(raw_limits, dict):
+                raise ValueError("curvature clipping limits must be a mapping.")
+            if method == "none":
+                if clipping["quantile"] is not None or raw_limits:
+                    raise ValueError("disabled curvature clipping must not have limits.")
+            elif method == "symmetric_abs_quantile":
+                if not config.atomic_features.curvature_enabled:
+                    raise ValueError("curvature clipping requires enabled curvature.")
+                quantile = clipping["quantile"]
+                if (
+                    isinstance(quantile, bool)
+                    or not isinstance(quantile, (int, float))
+                    or not np.isfinite(quantile)
+                    or not 0.0 < quantile <= 1.0
+                ):
+                    raise ValueError("invalid curvature clipping quantile.")
+                quantile = float(quantile)
+                expected = {
+                    name for name in get_scalable_feature_columns(config)["x_dg"]
+                    if _is_curvature_value(name)
+                }
+                if set(raw_limits) != expected:
+                    raise ValueError("curvature clipping limits do not match columns.")
+                for name, value in raw_limits.items():
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not np.isfinite(value)
+                        or value < 0.0
+                    ):
+                        raise ValueError(f"invalid curvature clipping limit for {name!r}.")
+                    limits[name] = float(value)
+            else:
+                raise ValueError("unsupported curvature clipping method.")
+
+        normalizer = cls.from_config(config, curvature_clip_quantile=quantile)
         if payload.get("graph_config_id") != config.graph_config_id:
             raise ValueError(
                 "normalizer graph_config_id is incompatible with config."
@@ -320,6 +406,7 @@ class GraphFeatureNormalizer:
         if set(statistics) != expected_groups:
             raise ValueError("normalizer statistics groups are incompatible with config.")
         normalizer.statistics = statistics
+        normalizer.curvature_clip_limits = limits
         return normalizer
 
     def save(self, path: str | Path) -> Path:
@@ -521,6 +608,7 @@ def _transform_matrix(
     full_columns: tuple[str, ...],
     statistics: FeatureStatistics,
     group: str,
+    curvature_clip_limits: dict[str, float] | None = None,
 ) -> None:
     """Apply one group's statistics in place to a cloned matrix."""
     if output.ndim != 2 or output.shape[1] != len(full_columns):
@@ -543,6 +631,9 @@ def _transform_matrix(
                 f"graph field {group!r} contains NaN or infinite values in "
                 f"column {column_name!r}."
             )
+        if group == "x_dg" and curvature_clip_limits and column_name in curvature_clip_limits:
+            limit = curvature_clip_limits[column_name]
+            values = np.clip(values, -limit, limit)
         normalized = (values - statistics.mean[statistic_index]) / scales[statistic_index]
         _assign_column_values(output, column_index, normalized, valid_rows)
 
