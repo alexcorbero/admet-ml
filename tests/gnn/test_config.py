@@ -17,6 +17,7 @@ from src.gnn.config import (
     ModelConfig,
     TrainingConfig,
     get_graph_config_id,
+    get_experiment_id,
 )
 
 
@@ -279,6 +280,67 @@ class GNNConfigTests(unittest.TestCase):
         self.assertIsInstance(config.atomic_features, AtomicFeaturesConfig)
         self.assertIsInstance(config.model, ModelConfig)
         self.assertIsInstance(config.training, TrainingConfig)
+
+    def test_g7_variant_labels_derive_from_feature_flags(self):
+        for density, curvature, expected in (
+            (False, False, "G7-A"),
+            (True, False, "G7-B"),
+            (True, True, "G7-C"),
+        ):
+            with self.subTest(expected=expected):
+                config = GNNConfig(
+                    atomic_features=AtomicFeaturesConfig(
+                        density_enabled=density, curvature_enabled=curvature,
+                    )
+                )
+                self.assertEqual(config.g7_variant, expected)
+                self.assertEqual(
+                    get_experiment_id(config)[:9], f"gnn-{expected.lower()}-"
+                )
+
+    def test_experiment_ids_distinguish_kernel_parameters_and_keep_legacy_digest(self):
+        base = GNNConfig(
+            atomic_features=AtomicFeaturesConfig(density_enabled=True)
+        )
+        single_kernel = GNNConfig(
+            atomic_features=AtomicFeaturesConfig(
+                density_enabled=True, dg_kernel_configs=((2.5, 1.3),)
+            )
+        )
+        local_kernel = GNNConfig(
+            atomic_features=AtomicFeaturesConfig(
+                density_enabled=True, dg_kernel_configs=((2.5, 0.8),)
+            )
+        )
+        self.assertNotEqual(get_experiment_id(base), get_experiment_id(single_kernel))
+        self.assertNotEqual(
+            get_experiment_id(single_kernel), get_experiment_id(local_kernel)
+        )
+        import hashlib
+        legacy = "gnn-" + hashlib.sha256(
+            single_kernel.to_json(indent=None).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(get_experiment_id(single_kernel, legacy=True), legacy)
+        self.assertEqual(get_experiment_id(single_kernel), "gnn-g7-b-" + legacy[4:])
+        self.assertEqual(len(get_experiment_id(single_kernel).split("-")[-1]), 64)
+
+    def test_variant_label_does_not_change_raw_graph_cache_ids(self):
+        config = GNNConfig()
+        import hashlib
+        payload = config.to_dict()
+        expected_json = json.dumps(
+            {"graph": payload["graph"], "atomic_features": payload["atomic_features"]},
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        expected_id = hashlib.sha256(expected_json.encode("utf-8")).hexdigest()
+        self.assertEqual(config.graph_config_id, expected_id)
+        self.assertEqual(get_graph_config_id(config), expected_id)
+
+    def test_experiment_id_rejects_invalid_arguments(self):
+        with self.assertRaises(TypeError):
+            get_experiment_id(None)
+        with self.assertRaises(TypeError):
+            get_experiment_id(GNNConfig(), legacy="yes")
 
     def test_graph_config_id_is_stable_and_exposed_on_config(self):
         config = GNNConfig()
