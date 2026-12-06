@@ -159,7 +159,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 ## Fase 14. Filtrado experimental de curvaturas extremas
 
-- [ ] **T14.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
+- [x] **T14.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
 
 ## Cierre de tarea
 
