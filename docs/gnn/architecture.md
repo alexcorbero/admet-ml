@@ -155,6 +155,7 @@ GraphConfig
 AtomicFeaturesConfig
 ModelConfig
 TrainingConfig
+NormalizationConfig
 GNNConfig
 ```
 
@@ -248,6 +249,17 @@ transform_graphs(graphs)
 ```
 
 Responsabilidad: normalización ajustada exclusivamente con train.
+
+T14.1: el normalizador admite `none` y `train_quantile_mask`.
+La configuración de normalización pertenece al experimento (no a la caché).
+En modo filtrado, `fit` aprende umbrales por canal sobre `abs(H)` y
+`abs(K)` en train (mínimo 100 observaciones válidas) y excluye conjuntamente
+las cuatro curvaturas de un canal cuando alguno excede su umbral.
+`transform_graph` conserva los tensores de entrada, actualiza la máscara
+`curvature_valid` efectiva y deja ceros neutros en los valores descartados.
+`normalizer.json` v2 persiste los umbrales; v1 sigue siendo legible para
+la política histórica `none`.
+
 
 ### `dataset.py`
 
@@ -412,7 +424,9 @@ en `src/gnn/config.py`. La etiqueta se deduce de `density_enabled` y
 `curvature_enabled` y se añade al identificador de un nuevo experimento:
 `gnn-g7-a-<sha256>`, `gnn-g7-b-<sha256>` o `gnn-g7-c-<sha256>`.
 La parte SHA-256 conserva el hash de la configuración completa utilizada
-anteriormente; los valores de `dg_kernel_configs` siguen participando.
+anteriormente para `normalization=none`; los valores de `dg_kernel_configs`
+siguen participando. Para políticas de normalización activas, la configuración
+de filtrado (método y percentil) también se incluye en el hash experimental.
 `get_experiment_id(config, legacy=True)` permite localizar experimentos
 históricos `gnn-<sha256>` cuando se soliciten expresamente.
 
