@@ -278,6 +278,10 @@ class GraphFeatureNormalizer:
             "columns": {
                 group: list(names) for group, names in self.columns.items()
             },
+            **({"normalization_config": {
+                "policy": self.config.normalization.curvature_outlier_policy,
+                "quantile": self.config.normalization.curvature_outlier_quantile,
+            }} if self.config.normalization.curvature_outlier_policy != "none" else {}),
             **({"curvature_outlier_thresholds": {
                 mask: {"H": limits[0], "K": limits[1]}
                 for mask, limits in sorted(self.outlier_thresholds.items())
@@ -343,6 +347,12 @@ class GraphFeatureNormalizer:
         if set(statistics) != expected_groups:
             raise ValueError("normalizer statistics groups are incompatible with config.")
         if policy != "none":
+            expected_normalization = {
+                "policy": policy,
+                "quantile": config.normalization.curvature_outlier_quantile,
+            }
+            if payload.get("normalization_config") != expected_normalization:
+                raise ValueError("normalizer policy or quantile mismatch configuration.")
             raw_thresholds = payload.get("curvature_outlier_thresholds")
             expected_masks = {
                 name for name in _get_full_feature_columns(config)["x_dg"]
@@ -360,7 +370,7 @@ class GraphFeatureNormalizer:
                     raise ValueError(f"invalid curvature thresholds for {mask}.")
                 thresholds[mask] = (float(h), float(k))
             normalizer.outlier_thresholds = thresholds
-        elif "curvature_outlier_thresholds" in payload:
+        elif "curvature_outlier_thresholds" in payload or "normalization_config" in payload:
             raise ValueError("legacy normalizer must not contain curvature thresholds.")
         normalizer.statistics = statistics
         return normalizer
