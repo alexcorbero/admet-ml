@@ -163,7 +163,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 ## Fase 15. Ablación experimental de curvaturas H/K
 
-- [ ] **T15.1** Añadir selección de features geométricas `all`/`hk` en la normalización: conservar `rho,H,K,curvature_valid`, suprimir `kappa_min,kappa_max` solo en grafos transformados, ajustar train H/K, mantener caché e IDs históricos, nuevo `experiment_id`, roundtrip de normalizador y tests de dimensiones e integración; preparar notebooks 08/09 para G7-C Lorentz (2.0,1.3) con `hk` y filtrado `none`.
+- [x] **T15.1** Añadir selección de features geométricas `all`/`hk` en la normalización: conservar `rho,H,K,curvature_valid`, suprimir `kappa_min,kappa_max` solo en grafos transformados, ajustar train H/K, mantener caché e IDs históricos, nuevo `experiment_id`, roundtrip de normalizador y tests de dimensiones e integración; preparar notebooks 08/09 para G7-C Lorentz (2.0,1.3) con `hk` y filtrado `none`.
 
 ## Cierre de tarea
 
