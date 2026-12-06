@@ -482,6 +482,7 @@ class NormalizationConfig:
 
     curvature_outlier_policy: str = "none"
     curvature_outlier_quantile: float = 0.999
+    curvature_feature_set: str = "all"
 
     def __post_init__(self) -> None:
         if not isinstance(self.curvature_outlier_policy, str):
@@ -497,6 +498,12 @@ class NormalizationConfig:
             raise ValueError("curvature_outlier_quantile must be strictly between 0 and 1.")
         object.__setattr__(self, "curvature_outlier_policy", policy)
         object.__setattr__(self, "curvature_outlier_quantile", quantile)
+        if not isinstance(self.curvature_feature_set, str):
+            raise ValueError("curvature_feature_set must be a string.")
+        feature_set = self.curvature_feature_set.strip().lower()
+        if feature_set not in {"all", "hk"}:
+            raise ValueError("curvature_feature_set must be 'all' or 'hk'.")
+        object.__setattr__(self, "curvature_feature_set", feature_set)
 
 
 @dataclass(frozen=True)
@@ -526,12 +533,20 @@ class GNNConfig:
                 raise ValueError(
                     f"{field_name} must be an instance of {expected_type.__name__}."
                 )
+        if (self.normalization.curvature_feature_set == "hk"
+                and not self.atomic_features.curvature_enabled):
+            raise ValueError("curvature_feature_set='hk' requires curvature_enabled=True.")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the complete configuration using JSON-native containers."""
         result = _json_compatible(asdict(self))
         # Historical serialization is part of the old experiment digest.
-        if self.normalization.curvature_outlier_policy == "none":
+        # T14.1 filtered runs also lack curvature_feature_set in their saved
+        # configuration. Omit the default to preserve *their* IDs as well.
+        if self.normalization.curvature_feature_set == "all":
+            del result["normalization"]["curvature_feature_set"]
+        if (self.normalization.curvature_outlier_policy == "none"
+                and self.normalization.curvature_feature_set == "all"):
             del result["normalization"]
         return result
 
@@ -585,6 +600,11 @@ class GNNConfig:
 
             expected_fields = {item.name for item in fields(config_type)}
             supplied_fields = set(section_data)
+            if section_name == "normalization" and "curvature_feature_set" not in supplied_fields:
+                # Read T14.1 configs without changing their canonical digest.
+                section_data = dict(section_data)
+                section_data["curvature_feature_set"] = "all"
+                supplied_fields.add("curvature_feature_set")
             if supplied_fields != expected_fields:
                 missing = sorted(str(key) for key in expected_fields - supplied_fields)
                 unexpected = sorted(str(key) for key in supplied_fields - expected_fields)
