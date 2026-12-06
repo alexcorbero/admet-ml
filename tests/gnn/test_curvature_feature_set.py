@@ -87,6 +87,11 @@ class HKFeatureSetTests(unittest.TestCase):
         )
         self.assertEqual(len(get_scalable_feature_columns(hk)["x_dg"]), 36)
         self.assertEqual(hk.graph_config_id, full.graph_config_id)
+        # Reuse the previously audited G7-C Lorentz (2.0, 1.3) cache.
+        self.assertEqual(
+            hk.graph_config_id,
+            "cd4cbe8d92ab3f361ddcd9397b4d10e00a5a9a358f18d968b28e0db7ef1bbd2f",
+        )
         self.assertNotEqual(get_experiment_id(hk), get_experiment_id(full))
         self.assertEqual(hk.g7_variant, "G7-C")
         self.assertEqual(GNNConfig.from_dict(hk.to_dict()), hk)
