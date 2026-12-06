@@ -248,6 +248,23 @@ La política y el percentil forman parte del `experiment_id`; **no** del
 serialización y el normalizador históricos. No se eliminarán moléculas.
 
 
+### Ablación de curvaturas H/K (T15.1)
+
+`NormalizationConfig.curvature_feature_set` selecciona `all` (por defecto)
+o `hk`. La opción `hk` requiere curvaturas activadas; conserva en el grafo
+**transformado** `rho`, `H`, `K` y `curvature_valid` por canal,
+excluyendo `kappa_min` y `kappa_max` de la entrada del modelo. Los grafos
+crudos, su `graph_config_id`, las máscaras y las estadísticas de densidad
+no cambian. Las estadísticas H/K se ajustan solo con train y la selección se
+aplica también en validation/evaluación al cargar el normalizador guardado.
+
+Para 12 canales DG y 20 features químicas, `x_dg` contiene 48 columnas
+(`rho,H,K,curvature_valid` × 12), y `x` contiene 68. La política
+`curvature_outlier_policy=none` se mantiene para esta ablación: no se mezcla
+el filtrado P99.9 con el cambio de representación. La elección `hk` forma
+parte del `experiment_id`, pero no del `graph_config_id`. La opción `all`
+debe conservar los IDs y artefactos `config.json`/`normalizer.json` anteriores.
+
 ## 6. Modelo
 
 La primera arquitectura será una **GNN de message passing sensible a `edge_attr`**, usando GINE como baseline inicial.
