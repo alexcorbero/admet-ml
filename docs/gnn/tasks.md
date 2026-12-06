@@ -157,6 +157,10 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 - [x] **T13.1** Derivar G7-A/B/C de las flags de densidad y curvatura; prefijar los nuevos `experiment_id` sin cambiar el hash ni el `graph_config_id`; centralizarlo entre 08 y 09, conservar acceso explícito a IDs históricos y verificarlo con tests.
 
+## Fase 14. Filtrado experimental de curvaturas extremas
+
+- [ ] **T14.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
+
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.
