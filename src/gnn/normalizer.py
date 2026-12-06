@@ -243,6 +243,13 @@ class GraphFeatureNormalizer:
                 statistics=statistics,
                 group=group,
             )
+            if group == "x_dg":
+                # Project only *after* scaling and outlier handling, so the
+                # cache is always interpreted with the complete raw schema.
+                selected_dg = get_model_dg_feature_names(self.config)
+                if len(selected_dg) != len(full_columns):
+                    keep = [full_columns.index(name) for name in selected_dg]
+                    output = output[:, keep]
             setattr(transformed, group, output)
 
         if hasattr(transformed, "x_chem") and hasattr(transformed, "x_dg"):
@@ -273,7 +280,11 @@ class GraphFeatureNormalizer:
         """Return a JSON-serializable representation of fitted statistics."""
         self._require_fitted()
         return {
-            "format_version": 2 if self.config.normalization.curvature_outlier_policy != "none" else 1,
+            "format_version": (
+                3 if self.config.normalization.curvature_feature_set == "hk"
+                else 2 if self.config.normalization.curvature_outlier_policy != "none"
+                else 1
+            ),
             "graph_config_id": self.config.graph_config_id,
             "columns": {
                 group: list(names) for group, names in self.columns.items()
@@ -281,7 +292,10 @@ class GraphFeatureNormalizer:
             **({"normalization_config": {
                 "policy": self.config.normalization.curvature_outlier_policy,
                 "quantile": self.config.normalization.curvature_outlier_quantile,
-            }} if self.config.normalization.curvature_outlier_policy != "none" else {}),
+                **({"feature_set": "hk"} if
+                   self.config.normalization.curvature_feature_set == "hk" else {}),
+            }} if (self.config.normalization.curvature_outlier_policy != "none"
+                    or self.config.normalization.curvature_feature_set == "hk") else {}),
             **({"curvature_outlier_thresholds": {
                 mask: {"H": limits[0], "K": limits[1]}
                 for mask, limits in sorted(self.outlier_thresholds.items())
@@ -305,7 +319,8 @@ class GraphFeatureNormalizer:
         if not isinstance(payload, dict):
             raise TypeError("normalizer payload must be a dictionary.")
         policy = config.normalization.curvature_outlier_policy
-        expected_version = 1 if policy == "none" else 2
+        feature_set = config.normalization.curvature_feature_set
+        expected_version = 3 if feature_set == "hk" else 1 if policy == "none" else 2
         if payload.get("format_version") != expected_version:
             raise ValueError("unsupported normalizer format version for configured policy.")
 
@@ -346,13 +361,18 @@ class GraphFeatureNormalizer:
         expected_groups = {group for group, names in normalizer.columns.items() if names}
         if set(statistics) != expected_groups:
             raise ValueError("normalizer statistics groups are incompatible with config.")
-        if policy != "none":
+        if expected_version > 1:
             expected_normalization = {
                 "policy": policy,
                 "quantile": config.normalization.curvature_outlier_quantile,
             }
+            if feature_set == "hk":
+                expected_normalization["feature_set"] = "hk"
             if payload.get("normalization_config") != expected_normalization:
-                raise ValueError("normalizer policy or quantile mismatch configuration.")
+                raise ValueError("normalizer policy, quantile or feature set mismatch configuration.")
+        elif "normalization_config" in payload:
+            raise ValueError("legacy normalizer must not contain normalization metadata.")
+        if policy != "none":
             raw_thresholds = payload.get("curvature_outlier_thresholds")
             expected_masks = {
                 name for name in _get_full_feature_columns(config)["x_dg"]
@@ -370,8 +390,8 @@ class GraphFeatureNormalizer:
                     raise ValueError(f"invalid curvature thresholds for {mask}.")
                 thresholds[mask] = (float(h), float(k))
             normalizer.outlier_thresholds = thresholds
-        elif "curvature_outlier_thresholds" in payload or "normalization_config" in payload:
-            raise ValueError("legacy normalizer must not contain curvature thresholds.")
+        elif "curvature_outlier_thresholds" in payload:
+            raise ValueError("normalizer without outlier filtering must not contain thresholds.")
         normalizer.statistics = statistics
         return normalizer
 
@@ -432,7 +452,7 @@ def get_scalable_feature_columns(
         if getattr(atomic_config, enabled_field)
     )
 
-    density_names = get_density_feature_names(atomic_config)
+    density_names = get_model_dg_feature_names(config)
     x_dg = tuple(
         feature_name
         for feature_name in density_names
@@ -453,6 +473,19 @@ def get_scalable_feature_columns(
         "x_dg": x_dg,
         "edge_attr": tuple(edge_names),
     }
+
+
+def get_model_dg_feature_names(config: GNNConfig) -> tuple[str, ...]:
+    """Ordered DG input features for the model; raw graph schema is unchanged."""
+    if not isinstance(config, GNNConfig):
+        raise TypeError("config must be a GNNConfig instance.")
+    raw_names = get_density_feature_names(config.atomic_features)
+    if config.normalization.curvature_feature_set == "hk":
+        return tuple(
+            name for name in raw_names
+            if not name.startswith(("kappa_min_", "kappa_max_"))
+        )
+    return raw_names
 
 
 def get_scalable_feature_names(
