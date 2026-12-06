@@ -474,6 +474,32 @@ def _json_compatible(value: Any) -> Any:
 
 
 @dataclass(frozen=True)
+class NormalizationConfig:
+    """Optional train-only curvature outlier treatment.
+
+    The default policy must not change historical experiment identifiers.
+    """
+
+    curvature_outlier_policy: str = "none"
+    curvature_outlier_quantile: float = 0.999
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.curvature_outlier_policy, str):
+            raise ValueError("curvature_outlier_policy must be a string.")
+        policy = self.curvature_outlier_policy.strip().lower()
+        if policy not in {"none", "train_quantile_mask"}:
+            raise ValueError("unsupported curvature_outlier_policy.")
+        quantile = self.curvature_outlier_quantile
+        if isinstance(quantile, bool) or not isinstance(quantile, (int, float)):
+            raise ValueError("curvature_outlier_quantile must be a finite number.")
+        quantile = float(quantile)
+        if not math.isfinite(quantile) or not 0.0 < quantile < 1.0:
+            raise ValueError("curvature_outlier_quantile must be strictly between 0 and 1.")
+        object.__setattr__(self, "curvature_outlier_policy", policy)
+        object.__setattr__(self, "curvature_outlier_quantile", quantile)
+
+
+@dataclass(frozen=True)
 class GNNConfig:
     """Complete, validated composition of the four G7 configuration objects.
 
@@ -485,6 +511,7 @@ class GNNConfig:
     atomic_features: AtomicFeaturesConfig = field(default_factory=AtomicFeaturesConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
+    normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
 
     def __post_init__(self) -> None:
         expected_types = (
@@ -492,6 +519,7 @@ class GNNConfig:
             ("atomic_features", AtomicFeaturesConfig),
             ("model", ModelConfig),
             ("training", TrainingConfig),
+            ("normalization", NormalizationConfig),
         )
         for field_name, expected_type in expected_types:
             if not isinstance(getattr(self, field_name), expected_type):
@@ -501,7 +529,11 @@ class GNNConfig:
 
     def to_dict(self) -> dict[str, Any]:
         """Return the complete configuration using JSON-native containers."""
-        return _json_compatible(asdict(self))
+        result = _json_compatible(asdict(self))
+        # Historical serialization is part of the old experiment digest.
+        if self.normalization.curvature_outlier_policy == "none":
+            del result["normalization"]
+        return result
 
     @property
     def g7_variant(self) -> str:
@@ -528,9 +560,15 @@ class GNNConfig:
             "atomic_features": AtomicFeaturesConfig,
             "model": ModelConfig,
             "training": TrainingConfig,
+            "normalization": NormalizationConfig,
         }
         supplied_sections = set(data)
         expected_sections = set(config_types)
+        # Existing checkpoints have no normalization section.
+        if "normalization" not in supplied_sections:
+            data = dict(data)
+            data["normalization"] = asdict(NormalizationConfig())
+            supplied_sections.add("normalization")
         if supplied_sections != expected_sections:
             missing = sorted(str(key) for key in expected_sections - supplied_sections)
             unexpected = sorted(str(key) for key in supplied_sections - expected_sections)
