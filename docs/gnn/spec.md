@@ -228,6 +228,26 @@ Las curvaturas inválidas deben seguir siendo distinguibles después de normaliz
 
 El normalizer debe guardarse junto al checkpoint correspondiente.
 
+### Filtrado opcional de curvaturas extremas (T14.1)
+
+`NormalizationConfig.curvature_outlier_policy` permite `none` (por defecto)
+o `train_quantile_mask`. Para la segunda opción, cada seed aprende **solo
+con train** los percentiles `curvature_outlier_quantile` de `abs(H)` y
+`abs(K)` entre las observaciones válidas de cada canal DG. Cuando hay menos
+de 100 observaciones válidas en el canal no se aplica filtrado a ese canal.
+Una observación se excluye si `abs(H)` o `abs(K)` supera su umbral;
+entonces sus cuatro curvaturas (`H`, `K`, `kappa_min`, `kappa_max`)
+se sustituyen por cero y la máscara efectiva `curvature_valid` se desactiva.
+El valor de `rho` y los grafos crudos no cambian. Las estadísticas de las
+cuatro curvaturas se ajustan solo con los valores retenidos. Los mismos
+umbrales aprendidos se aplican sin reajuste en train, validation e inference.
+Los umbrales deben persistirse en `normalizer.json` y validarse al cargar.
+
+La política y el percentil forman parte del `experiment_id`; **no** del
+`graph_config_id`. La política `none` debe conservar el hash, la
+serialización y el normalizador históricos. No se eliminarán moléculas.
+
+
 ## 6. Modelo
 
 La primera arquitectura será una **GNN de message passing sensible a `edge_attr`**, usando GINE como baseline inicial.
