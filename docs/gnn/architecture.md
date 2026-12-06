@@ -261,6 +261,16 @@ las cuatro curvaturas de un canal cuando alguno excede su umbral.
 la política histórica `none`.
 
 
+T15.1: el normalizador puede proyectar las características DG crudas (6
+columnas por canal) a la vista de entrada `hk` (4 columnas: densidad,
+H, K, máscara), eliminando ambas curvaturas principales **después** de
+normalizar. `fit` no ajusta estadísticas de columnas descartadas.
+La proyección reconstruye `x = concat(x_chem, x_dg)` y deja el grafo crudo
+sin modificar. La configuración seleccionada se verifica al cargar
+`normalizer.json`: `all` conserva formatos v1/v2, mientras `hk` usa v3
+para identificar explícitamente la selección. Los modelos GINE consumen
+las dimensiones resultantes mediante el encoder dinámico.
+
 ### `dataset.py`
 
 Responsabilidad:
