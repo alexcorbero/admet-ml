@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import copy
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 from typing import Final
 
@@ -92,6 +93,8 @@ class GraphFeatureNormalizer:
     config: GNNConfig
     columns: dict[str, tuple[str, ...]] = field(init=False)
     statistics: dict[str, FeatureStatistics] = field(default_factory=dict)
+    # Keys are curvature_valid_* columns; values are train-fitted |H|/|K| limits.
+    outlier_thresholds: dict[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, GNNConfig):
@@ -126,6 +129,9 @@ class GraphFeatureNormalizer:
             raise ValueError("train_graphs must contain at least one graph.")
 
         full_columns = _get_full_feature_columns(self.config)
+        self.outlier_thresholds = _fit_curvature_thresholds(
+            graphs, full_columns["x_dg"], self.config
+        )
         values_by_group: dict[str, list[list[np.ndarray]]] = {
             group: [[] for _ in names]
             for group, names in self.columns.items()
@@ -149,6 +155,10 @@ class GraphFeatureNormalizer:
                     )
                 selected_indices = [expected_names.index(name) for name in selected_names]
                 selected_values = values[:, selected_indices]
+                excluded_by_mask = (
+                    _curvature_exclusion_rows(values, expected_names, self.outlier_thresholds)
+                    if group == "x_dg" else {}
+                )
                 for column_index, column_name in enumerate(selected_names):
                     column_values = selected_values[:, column_index]
                     if group == "x_dg" and _is_curvature_value(column_name):
@@ -163,7 +173,10 @@ class GraphFeatureNormalizer:
                                 f"invalid {mask_name!r} mask; expected finite "
                                 "binary values."
                             )
-                        column_values = column_values[mask_values.astype(bool)]
+                        effective = mask_values.astype(bool)
+                        if mask_name in excluded_by_mask:
+                            effective &= ~excluded_by_mask[mask_name]
+                        column_values = column_values[effective]
                     if not np.isfinite(column_values).all():
                         raise ValueError(
                             f"graph {graph_index} field {group!r} contains "
@@ -220,6 +233,10 @@ class GraphFeatureNormalizer:
                 group=group,
             )
             full_columns = _get_full_feature_columns(self.config)[group]
+            if group == "x_dg" and self.outlier_thresholds:
+                # The effective mask and all four dependent curvature values
+                # change together. Never modify the cached raw graph.
+                _mask_curvature_outliers(output, full_columns, self.outlier_thresholds)
             _transform_matrix(
                 output,
                 full_columns=full_columns,
@@ -256,11 +273,15 @@ class GraphFeatureNormalizer:
         """Return a JSON-serializable representation of fitted statistics."""
         self._require_fitted()
         return {
-            "format_version": 1,
+            "format_version": 2 if self.config.normalization.curvature_outlier_policy != "none" else 1,
             "graph_config_id": self.config.graph_config_id,
             "columns": {
                 group: list(names) for group, names in self.columns.items()
             },
+            **({"curvature_outlier_thresholds": {
+                mask: {"H": limits[0], "K": limits[1]}
+                for mask, limits in sorted(self.outlier_thresholds.items())
+            }} if self.config.normalization.curvature_outlier_policy != "none" else {}),
             "statistics": {
                 group: {
                     "columns": list(statistics.columns),
@@ -279,8 +300,10 @@ class GraphFeatureNormalizer:
             raise TypeError("config must be a GNNConfig instance.")
         if not isinstance(payload, dict):
             raise TypeError("normalizer payload must be a dictionary.")
-        if payload.get("format_version") != 1:
-            raise ValueError("unsupported normalizer format version.")
+        policy = config.normalization.curvature_outlier_policy
+        expected_version = 1 if policy == "none" else 2
+        if payload.get("format_version") != expected_version:
+            raise ValueError("unsupported normalizer format version for configured policy.")
 
         normalizer = cls.from_config(config)
         if payload.get("graph_config_id") != config.graph_config_id:
@@ -319,6 +342,26 @@ class GraphFeatureNormalizer:
         expected_groups = {group for group, names in normalizer.columns.items() if names}
         if set(statistics) != expected_groups:
             raise ValueError("normalizer statistics groups are incompatible with config.")
+        if policy != "none":
+            raw_thresholds = payload.get("curvature_outlier_thresholds")
+            expected_masks = {
+                name for name in _get_full_feature_columns(config)["x_dg"]
+                if name.startswith("curvature_valid_")
+            }
+            if not isinstance(raw_thresholds, dict) or set(raw_thresholds) != expected_masks:
+                raise ValueError("normalizer curvature thresholds mismatch configuration.")
+            thresholds = {}
+            for mask, limits in raw_thresholds.items():
+                if not isinstance(limits, dict) or set(limits) != {"H", "K"}:
+                    raise ValueError(f"invalid curvature limits for {mask}.")
+                h, k = limits["H"], limits["K"]
+                if any(isinstance(v, bool) or not isinstance(v, (int, float))
+                       or not math.isfinite(v) or v < 0 for v in (h, k)):
+                    raise ValueError(f"invalid curvature thresholds for {mask}.")
+                thresholds[mask] = (float(h), float(k))
+            normalizer.outlier_thresholds = thresholds
+        elif "curvature_outlier_thresholds" in payload:
+            raise ValueError("legacy normalizer must not contain curvature thresholds.")
         normalizer.statistics = statistics
         return normalizer
 
@@ -513,6 +556,75 @@ def _clone_feature_matrix(value, *, group: str):
         return np.asarray(value, dtype=np.float64).copy()
     except (TypeError, ValueError) as exc:
         raise ValueError(f"graph field {group!r} must be numeric.") from exc
+
+
+def _fit_curvature_thresholds(graphs, names, config):
+    """Learn |H| and |K| limits from valid train observations only."""
+    if config.normalization.curvature_outlier_policy == "none":
+        return {}
+    if not config.atomic_features.curvature_enabled:
+        raise ValueError("curvature outlier masking requires curvature features.")
+    thresholds = {}
+    for mask in (name for name in names if name.startswith("curvature_valid_")):
+        suffix = mask[len("curvature_valid_"):]
+        mi, hi, ki = (names.index(prefix + suffix) for prefix in
+                      ("curvature_valid_", "H_", "K_"))
+        h_values, k_values = [], []
+        for graph_index, graph in enumerate(graphs):
+            values = _as_float_matrix(getattr(graph, "x_dg", None),
+                                      group="x_dg", graph_index=graph_index)
+            if values.shape[1] != len(names):
+                raise ValueError("train x_dg feature schema mismatch.")
+            mask_values = values[:, mi]
+            if not np.isfinite(mask_values).all() or not np.isin(mask_values, (0.0, 1.0)).all():
+                raise ValueError(f"invalid {mask!r} mask in graph {graph_index}.")
+            valid = mask_values.astype(bool)
+            h, k = values[valid, hi], values[valid, ki]
+            if not np.isfinite(h).all() or not np.isfinite(k).all():
+                raise ValueError(f"nonfinite train curvature for {mask}.")
+            if h.size:
+                h_values.append(np.abs(h))
+                k_values.append(np.abs(k))
+        n = sum(len(v) for v in h_values)
+        # Sparse channels are left untouched rather than using noisy percentiles.
+        if n < 100:
+            thresholds[mask] = (np.finfo(np.float64).max, np.finfo(np.float64).max)
+        else:
+            q = config.normalization.curvature_outlier_quantile
+            thresholds[mask] = (
+                float(np.quantile(np.concatenate(h_values), q)),
+                float(np.quantile(np.concatenate(k_values), q)),
+            )
+    return thresholds
+
+
+def _curvature_exclusion_rows(values, names, thresholds):
+    """Shared joint rejection decision for all four values per channel."""
+    excluded = {}
+    for mask, (h_limit, k_limit) in thresholds.items():
+        suffix = mask[len("curvature_valid_"):]
+        mask_values = values[:, names.index(mask)]
+        if not np.isfinite(mask_values).all() or not np.isin(mask_values, (0.0, 1.0)).all():
+            raise ValueError(f"invalid {mask!r} mask.")
+        valid = mask_values.astype(bool)
+        h = values[:, names.index("H_" + suffix)]
+        k = values[:, names.index("K_" + suffix)]
+        if not np.isfinite(h[valid]).all() or not np.isfinite(k[valid]).all():
+            raise ValueError(f"nonfinite curvature for {mask}.")
+        excluded[mask] = valid & ((np.abs(h) > h_limit) | (np.abs(k) > k_limit))
+    return excluded
+
+
+def _mask_curvature_outliers(output, names, thresholds):
+    values = np.column_stack([_column_as_numpy(output[:, i]) for i in range(len(names))])
+    for mask, excluded in _curvature_exclusion_rows(values, names, thresholds).items():
+        if not excluded.any():
+            continue
+        suffix = mask[len("curvature_valid_"):]
+        for name in (mask, "H_" + suffix, "K_" + suffix,
+                     "kappa_min_" + suffix, "kappa_max_" + suffix):
+            _assign_column_values(output, names.index(name),
+                                  np.zeros(len(excluded), dtype=np.float64), excluded)
 
 
 def _transform_matrix(
