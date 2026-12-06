@@ -161,6 +161,10 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 - [x] **T14.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
 
+## Fase 15. Ablación experimental de curvaturas H/K
+
+- [ ] **T15.1** Añadir selección de features geométricas `all`/`hk` en la normalización: conservar `rho,H,K,curvature_valid`, suprimir `kappa_min,kappa_max` solo en grafos transformados, ajustar train H/K, mantener caché e IDs históricos, nuevo `experiment_id`, roundtrip de normalizador y tests de dimensiones e integración; preparar notebooks 08/09 para G7-C Lorentz (2.0,1.3) con `hk` y filtrado `none`.
+
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.
