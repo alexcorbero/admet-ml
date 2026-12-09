@@ -271,6 +271,13 @@ sin modificar. La configuración seleccionada se verifica al cargar
 para identificar explícitamente la selección. Los modelos GINE consumen
 las dimensiones resultantes mediante el encoder dinámico.
 
+T16.1 generaliza la proyección a subconjuntos DG arbitrarios. Los nombres se
+resuelven sobre el esquema crudo y en su orden original; las máscaras se
+retienen solo si hay curvaturas seleccionadas. La selección vacía también
+reconstruye `x` y `x_dg`. El normalizador v4 persiste y valida las selecciones
+nuevas; las opciones históricas `all` y `hk` mantienen sus formatos e IDs.
+El filtrado opcional de outliers conserva sus umbrales y criterios originales.
+
 ### `dataset.py`
 
 Responsabilidad:

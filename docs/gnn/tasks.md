@@ -165,6 +165,10 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 - [x] **T15.1** Añadir selección de features geométricas `all`/`hk` en la normalización: conservar `rho,H,K,curvature_valid`, suprimir `kappa_min,kappa_max` solo en grafos transformados, ajustar train H/K, mantener caché e IDs históricos, nuevo `experiment_id`, roundtrip de normalizador y tests de dimensiones e integración; preparar notebooks 08/09 para G7-C Lorentz (2.0,1.3) con `hk` y filtrado `none`.
 
+## Fase 16. Selección configurable de características DG
+
+- [ ] **T16.1** Permitir cualquier subconjunto de rho/H/K/kmin/kmax en G7-C, proyectado tras normalizar y con máscaras coherentes; preservar caché e IDs históricos, persistir y recuperar la selección, integrar el notebook 08 y verificar selección, normalización, identificadores y smoke training. Implementación pendiente de validación con torch por el usuario.
+
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.

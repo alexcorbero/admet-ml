@@ -265,6 +265,19 @@ el filtrado P99.9 con el cambio de representación. La elección `hk` forma
 parte del `experiment_id`, pero no del `graph_config_id`. La opción `all`
 debe conservar los IDs y artefactos `config.json`/`normalizer.json` anteriores.
 
+### Selección configurable DG (T16.1)
+
+`NormalizationConfig.dg_features` selecciona cualquier subconjunto de `rho`,
+`H`, `K`, `kmin` y `kmax`, incluido el vacío, para todos los canales G7-C.
+La máscara por canal se conserva si se selecciona alguna curvatura. La
+selección se proyecta después de normalizar; solo se ajustan estadísticas de
+columnas conservadas y las políticas de outliers siguen usando H/K crudos.
+El conjunto completo conserva el comportamiento e IDs históricos; la selección
+`rho,H,K` corresponde a la ablación histórica `hk`. Los demás subconjuntos
+se registran en la configuración y el normalizador, distinguen experimentos
+y reutilizan los grafos crudos y su `graph_config_id`. En el notebook 08 se
+configura mediante `DG_FEATURES`.
+
 ## 6. Modelo
 
 La primera arquitectura será una **GNN de message passing sensible a `edge_attr`**, usando GINE como baseline inicial.

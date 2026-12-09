@@ -483,6 +483,7 @@ class NormalizationConfig:
     curvature_outlier_policy: str = "none"
     curvature_outlier_quantile: float = 0.999
     curvature_feature_set: str = "all"
+    dg_features: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.curvature_outlier_policy, str):
@@ -504,6 +505,24 @@ class NormalizationConfig:
         if feature_set not in {"all", "hk"}:
             raise ValueError("curvature_feature_set must be 'all' or 'hk'.")
         object.__setattr__(self, "curvature_feature_set", feature_set)
+        allowed = ("rho", "H", "K", "kmin", "kmax")
+        selected = self.dg_features
+        if selected is not None:
+            if not isinstance(selected, (tuple, list)):
+                raise ValueError("dg_features must be a sequence of feature names or None.")
+            if any(not isinstance(item, str) or item not in allowed for item in selected):
+                raise ValueError("dg_features contains an unknown feature name.")
+            if len(set(selected)) != len(selected):
+                raise ValueError("dg_features must not contain duplicates.")
+            selected = tuple(name for name in allowed if name in selected)
+            if feature_set != "all":
+                raise ValueError("dg_features cannot be combined with curvature_feature_set='hk'.")
+            if selected == allowed:
+                selected = None
+            elif selected == ("rho", "H", "K"):
+                selected = None
+                object.__setattr__(self, "curvature_feature_set", "hk")
+            object.__setattr__(self, "dg_features", selected)
 
 
 @dataclass(frozen=True)
@@ -536,6 +555,9 @@ class GNNConfig:
         if (self.normalization.curvature_feature_set == "hk"
                 and not self.atomic_features.curvature_enabled):
             raise ValueError("curvature_feature_set='hk' requires curvature_enabled=True.")
+        if (self.normalization.dg_features is not None
+                and not self.atomic_features.curvature_enabled):
+            raise ValueError("dg_features selection requires G7-C curvature features.")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the complete configuration using JSON-native containers."""
@@ -543,10 +565,13 @@ class GNNConfig:
         # Historical serialization is part of the old experiment digest.
         # T14.1 filtered runs also lack curvature_feature_set in their saved
         # configuration. Omit the default to preserve *their* IDs as well.
+        if self.normalization.dg_features is None:
+            del result["normalization"]["dg_features"]
         if self.normalization.curvature_feature_set == "all":
             del result["normalization"]["curvature_feature_set"]
         if (self.normalization.curvature_outlier_policy == "none"
-                and self.normalization.curvature_feature_set == "all"):
+                and self.normalization.curvature_feature_set == "all"
+                and self.normalization.dg_features is None):
             del result["normalization"]
         return result
 
@@ -605,6 +630,10 @@ class GNNConfig:
                 section_data = dict(section_data)
                 section_data["curvature_feature_set"] = "all"
                 supplied_fields.add("curvature_feature_set")
+            if section_name == "normalization" and "dg_features" not in supplied_fields:
+                section_data = dict(section_data)
+                section_data["dg_features"] = None
+                supplied_fields.add("dg_features")
             if supplied_fields != expected_fields:
                 missing = sorted(str(key) for key in expected_fields - supplied_fields)
                 unexpected = sorted(str(key) for key in supplied_fields - expected_fields)
