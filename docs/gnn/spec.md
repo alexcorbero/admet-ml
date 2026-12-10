@@ -278,6 +278,18 @@ se registran en la configuración y el normalizador, distinguen experimentos
 y reutilizan los grafos crudos y su `graph_config_id`. En el notebook 08 se
 configura mediante `DG_FEATURES`.
 
+### Selección de elementos fuente de curvatura (T16.2)
+
+`NormalizationConfig.curvature_source_elements` selecciona canales fuente del
+vocabulario configurado, incluido el canal `Other`; `None` conserva todos.
+Se aplica a las curvaturas y sus máscaras después de normalizar, sin filtrar
+`rho`. El orden se canonicaliza según el esquema crudo y seleccionar todos los
+canales equivale a `None`. Los subconjuntos, incluido el vacío, se registran en
+el experimento y normalizador; no cambian `graph_config_id` ni los grafos. Los
+umbrales de outliers, si se activan, se ajustan solo para máscaras conservadas,
+con los mismos criterios conjuntos H/K. Las configuraciones históricas siguen
+siendo legibles. Los notebooks 08 y 09 exponen la misma selección.
+
 ## 6. Modelo
 
 La primera arquitectura será una **GNN de message passing sensible a `edge_attr`**, usando GINE como baseline inicial.

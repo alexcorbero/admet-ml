@@ -10,7 +10,7 @@ standard library and does not import RDKit, PyTorch, or PyTorch Geometric.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 import hashlib
 import json
 import math
@@ -484,6 +484,7 @@ class NormalizationConfig:
     curvature_outlier_quantile: float = 0.999
     curvature_feature_set: str = "all"
     dg_features: tuple[str, ...] | None = None
+    curvature_source_elements: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.curvature_outlier_policy, str):
@@ -523,6 +524,15 @@ class NormalizationConfig:
                 selected = None
                 object.__setattr__(self, "curvature_feature_set", "hk")
             object.__setattr__(self, "dg_features", selected)
+        elements = self.curvature_source_elements
+        if elements is not None:
+            if not isinstance(elements, (tuple, list)):
+                raise ValueError("curvature_source_elements must be a sequence or None.")
+            if any(not isinstance(item, str) or not item for item in elements):
+                raise ValueError("curvature_source_elements must contain channel names.")
+            if len(set(elements)) != len(elements):
+                raise ValueError("curvature_source_elements must not contain duplicates.")
+            object.__setattr__(self, "curvature_source_elements", tuple(elements))
 
 
 @dataclass(frozen=True)
@@ -558,6 +568,19 @@ class GNNConfig:
         if (self.normalization.dg_features is not None
                 and not self.atomic_features.curvature_enabled):
             raise ValueError("dg_features selection requires G7-C curvature features.")
+        selected = self.normalization.curvature_source_elements
+        if selected is not None:
+            if not self.atomic_features.curvature_enabled:
+                raise ValueError("curvature_source_elements requires curvature_enabled=True.")
+            channels = (*self.atomic_features.density_elements, self.atomic_features.other_label)
+            if any(element not in channels for element in selected):
+                raise ValueError("curvature_source_elements contains an unknown source channel.")
+            canonical = tuple(element for element in channels if element in selected)
+            if canonical == channels:
+                canonical = None
+            object.__setattr__(self, "normalization", replace(
+                self.normalization, curvature_source_elements=canonical
+            ))
 
     def to_dict(self) -> dict[str, Any]:
         """Return the complete configuration using JSON-native containers."""
@@ -567,11 +590,14 @@ class GNNConfig:
         # configuration. Omit the default to preserve *their* IDs as well.
         if self.normalization.dg_features is None:
             del result["normalization"]["dg_features"]
+        if self.normalization.curvature_source_elements is None:
+            del result["normalization"]["curvature_source_elements"]
         if self.normalization.curvature_feature_set == "all":
             del result["normalization"]["curvature_feature_set"]
         if (self.normalization.curvature_outlier_policy == "none"
                 and self.normalization.curvature_feature_set == "all"
-                and self.normalization.dg_features is None):
+                and self.normalization.dg_features is None
+                and self.normalization.curvature_source_elements is None):
             del result["normalization"]
         return result
 
@@ -634,6 +660,10 @@ class GNNConfig:
                 section_data = dict(section_data)
                 section_data["dg_features"] = None
                 supplied_fields.add("dg_features")
+            if section_name == "normalization" and "curvature_source_elements" not in supplied_fields:
+                section_data = dict(section_data)
+                section_data["curvature_source_elements"] = None
+                supplied_fields.add("curvature_source_elements")
             if supplied_fields != expected_fields:
                 missing = sorted(str(key) for key in expected_fields - supplied_fields)
                 unexpected = sorted(str(key) for key in supplied_fields - expected_fields)

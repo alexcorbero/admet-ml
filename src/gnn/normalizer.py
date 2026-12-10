@@ -284,7 +284,8 @@ class GraphFeatureNormalizer:
         self._require_fitted()
         return {
             "format_version": (
-                4 if self.config.normalization.dg_features is not None
+                5 if self.config.normalization.curvature_source_elements is not None
+                else 4 if self.config.normalization.dg_features is not None
                 else 3 if self.config.normalization.curvature_feature_set == "hk"
                 else 2 if self.config.normalization.curvature_outlier_policy != "none"
                 else 1
@@ -296,13 +297,16 @@ class GraphFeatureNormalizer:
             **({"normalization_config": {
                 "policy": self.config.normalization.curvature_outlier_policy,
                 "quantile": self.config.normalization.curvature_outlier_quantile,
+                **({"curvature_source_elements": list(self.config.normalization.curvature_source_elements)} if
+                   self.config.normalization.curvature_source_elements is not None else {}),
                 **({"dg_features": list(self.config.normalization.dg_features)} if
                    self.config.normalization.dg_features is not None else {}),
                 **({"feature_set": "hk"} if
                    self.config.normalization.curvature_feature_set == "hk" else {}),
             }} if (self.config.normalization.curvature_outlier_policy != "none"
                     or self.config.normalization.curvature_feature_set == "hk"
-                    or self.config.normalization.dg_features is not None) else {}),
+                    or self.config.normalization.dg_features is not None
+                    or self.config.normalization.curvature_source_elements is not None) else {}),
             **({"curvature_outlier_thresholds": {
                 mask: {"H": limits[0], "K": limits[1]}
                 for mask, limits in sorted(self.outlier_thresholds.items())
@@ -327,7 +331,8 @@ class GraphFeatureNormalizer:
             raise TypeError("normalizer payload must be a dictionary.")
         policy = config.normalization.curvature_outlier_policy
         feature_set = config.normalization.curvature_feature_set
-        expected_version = (4 if config.normalization.dg_features is not None
+        expected_version = (5 if config.normalization.curvature_source_elements is not None
+                            else 4 if config.normalization.dg_features is not None
                             else 3 if feature_set == "hk" else 1 if policy == "none" else 2)
         if payload.get("format_version") != expected_version:
             raise ValueError("unsupported normalizer format version for configured policy.")
@@ -376,6 +381,10 @@ class GraphFeatureNormalizer:
             }
             if config.normalization.dg_features is not None:
                 expected_normalization["dg_features"] = list(config.normalization.dg_features)
+            if config.normalization.curvature_source_elements is not None:
+                expected_normalization["curvature_source_elements"] = list(
+                    config.normalization.curvature_source_elements
+                )
             if feature_set == "hk":
                 expected_normalization["feature_set"] = "hk"
             if payload.get("normalization_config") != expected_normalization:
@@ -384,10 +393,10 @@ class GraphFeatureNormalizer:
             raise ValueError("legacy normalizer must not contain normalization metadata.")
         if policy != "none":
             raw_thresholds = payload.get("curvature_outlier_thresholds")
-            expected_masks = {
-                name for name in _get_full_feature_columns(config)["x_dg"]
-                if name.startswith("curvature_valid_")
-            }
+            mask_names = (_get_full_feature_columns(config)["x_dg"]
+                          if config.normalization.curvature_source_elements is None
+                          else get_model_dg_feature_names(config))
+            expected_masks = {name for name in mask_names if name.startswith("curvature_valid_")}
             if not isinstance(raw_thresholds, dict) or set(raw_thresholds) != expected_masks:
                 raise ValueError("normalizer curvature thresholds mismatch configuration.")
             thresholds = {}
@@ -496,14 +505,27 @@ def get_model_dg_feature_names(config: GNNConfig) -> tuple[str, ...]:
                     "kmin": "kappa_min_", "kmax": "kappa_max_"}
         allowed_prefixes = tuple(prefixes[name] for name in selected)
         include_masks = any(name != "rho" for name in selected)
-        return tuple(name for name in raw_names
-                     if name.startswith(allowed_prefixes)
-                     or (include_masks and name.startswith("curvature_valid_")))
-    if config.normalization.curvature_feature_set == "hk":
-        return tuple(
+        raw_names = tuple(name for name in raw_names
+                          if name.startswith(allowed_prefixes)
+                          or (include_masks and name.startswith("curvature_valid_")))
+    elif config.normalization.curvature_feature_set == "hk":
+        raw_names = tuple(
             name for name in raw_names
             if not name.startswith(("kappa_min_", "kappa_max_"))
         )
+    sources = config.normalization.curvature_source_elements
+    if sources is not None:
+        atomic = config.atomic_features
+        suffixes = {
+            f"{density_type}_from_{source}_kernel_{atomic.dg_kernel}_{index}"
+            for density_type in atomic.density_types for source in sources
+            for index in range(len(atomic.dg_kernel_configs))
+        }
+        curvature_prefixes = ("H_", "K_", "kappa_min_", "kappa_max_", "curvature_valid_")
+        raw_names = tuple(name for name in raw_names if name.startswith("rho_") or any(
+            name.startswith(prefix) and name[len(prefix):] in suffixes
+            for prefix in curvature_prefixes
+        ))
     return raw_names
 
 
@@ -627,7 +649,9 @@ def _fit_curvature_thresholds(graphs, names, config):
     if not config.atomic_features.curvature_enabled:
         raise ValueError("curvature outlier masking requires curvature features.")
     thresholds = {}
-    for mask in (name for name in names if name.startswith("curvature_valid_")):
+    mask_names = (names if config.normalization.curvature_source_elements is None
+                  else get_model_dg_feature_names(config))
+    for mask in (name for name in mask_names if name.startswith("curvature_valid_")):
         suffix = mask[len("curvature_valid_"):]
         mi, hi, ki = (names.index(prefix + suffix) for prefix in
                       ("curvature_valid_", "H_", "K_"))

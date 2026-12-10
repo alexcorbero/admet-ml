@@ -278,6 +278,12 @@ reconstruye `x` y `x_dg`. El normalizador v4 persiste y valida las selecciones
 nuevas; las opciones históricas `all` y `hk` mantienen sus formatos e IDs.
 El filtrado opcional de outliers conserva sus umbrales y criterios originales.
 
+T16.2 restringe en la misma proyección las curvaturas y máscaras por canal
+fuente, conservando todas las densidades seleccionadas. La selección se valida
+contra el esquema de canales y se persiste en normalizer v5; las versiones
+anteriores siguen vigentes para selecciones históricas. Si se emplea filtrado
+de outliers, los umbrales de la nueva selección cubren solo canales retenidos.
+
 ### `dataset.py`
 
 Responsabilidad:
