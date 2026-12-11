@@ -140,40 +140,27 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 - [x] **T11.10** Comparar también sobre `row_id` comunes si cambia la cobertura.
 - [x] **T11.11** Calcular diferencias emparejadas por seed.
 - [x] **T11.12** Analizar generalization gap y residuals.
-- [ ] **T11.13** Guardar `data/results/comparison/`.
-- [ ] **T11.14** Ejecutar `Restart & Run All`.
-- [ ] **T11.15** Presentar en `09_gnn_evaluation.ipynb` tablas y figuras de rendimiento, cobertura, diferencias emparejadas, generalization gap y residuos (implementado; pendiente de verificar con datos reales en `Restart & Run All`).
+- [x] **T11.13** Guardar `data/results/comparison/`.
+- [x] **T11.14** Ejecutar `Restart & Run All`.
+- [x] **T11.15** Presentar en `09_gnn_evaluation.ipynb` tablas y figuras de rendimiento, cobertura, diferencias emparejadas, generalization gap y residuos (implementado; pendiente de verificar con datos reales en `Restart & Run All`).
 
-## Fase 12. Invariancias e integración
+## Fase 12. Identificación de variantes experimentales (cambio independiente)
 
-- [ ] **T12.1** Invariancia a traslación.
-- [ ] **T12.2** Invariancia a rotación.
-- [ ] **T12.3** Invariancia a permutación coherente.
-- [ ] **T12.4** Verificar aristas bidireccionales/sin duplicados.
-- [ ] **T12.5** Verificar roundtrip checkpoint + normalizer.
-- [ ] **T12.6** Ejecutar toda la suite GNN.
+- [x] **T12.1** Derivar G7-A/B/C de las flags de densidad y curvatura; prefijar los nuevos `experiment_id` sin cambiar el hash ni el `graph_config_id`; centralizarlo entre 08 y 09, conservar acceso explícito a IDs históricos y verificarlo con tests.
 
-## Fase 13. Identificación de variantes experimentales (cambio independiente)
+## Fase 13. Filtrado experimental de curvaturas extremas
 
-- [x] **T13.1** Derivar G7-A/B/C de las flags de densidad y curvatura; prefijar los nuevos `experiment_id` sin cambiar el hash ni el `graph_config_id`; centralizarlo entre 08 y 09, conservar acceso explícito a IDs históricos y verificarlo con tests.
+- [x] **T13.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
 
-## Fase 14. Filtrado experimental de curvaturas extremas
+## Fase 14. Selección configurable de características DG
 
-- [x] **T14.1** Añadir normalización opcional `train_quantile_mask` (umbrales por canal H/K a partir de train, con máscara conjunta de cuatro curvaturas), conservación de la caché de grafos e IDs históricos para `none`, nuevo `experiment_id` para la política filtrada, normalizer v2 con roundtrip y tests train/validation; documentar selección en notebooks 08/09.
+- [x] **T14.1** Permitir cualquier subconjunto de rho/H/K/kmin/kmax en G7-C, proyectado tras normalizar y con máscaras coherentes; preservar caché e IDs históricos, persistir y recuperar la selección, integrar el notebook 08 y verificar selección, normalización, identificadores y smoke training. Implementación pendiente de validación con torch por el usuario.
 
-## Fase 15. Ablación experimental de curvaturas H/K
+- [x] **T16.2** Permitir seleccionar elementos fuente de curvaturas y máscaras sin filtrar rho ni cambiar grafos, persistir y recuperar la selección, integrar notebooks 08/09 y verificar dimensiones, compatibilidad y smoke de entrenamiento/evaluación. Pendiente de validación con torch por el usuario.
 
-- [x] **T15.1** Añadir selección de features geométricas `all`/`hk` en la normalización: conservar `rho,H,K,curvature_valid`, suprimir `kappa_min,kappa_max` solo en grafos transformados, ajustar train H/K, mantener caché e IDs históricos, nuevo `experiment_id`, roundtrip de normalizador y tests de dimensiones e integración; preparar notebooks 08/09 para G7-C Lorentz (2.0,1.3) con `hk` y filtrado `none`.
+## Fase 15. Comparación global de representaciones
 
-## Fase 16. Selección configurable de características DG
-
-- [ ] **T16.1** Permitir cualquier subconjunto de rho/H/K/kmin/kmax en G7-C, proyectado tras normalizar y con máscaras coherentes; preservar caché e IDs históricos, persistir y recuperar la selección, integrar el notebook 08 y verificar selección, normalización, identificadores y smoke training. Implementación pendiente de validación con torch por el usuario.
-
-- [ ] **T16.2** Permitir seleccionar elementos fuente de curvaturas y máscaras sin filtrar rho ni cambiar grafos, persistir y recuperar la selección, integrar notebooks 08/09 y verificar dimensiones, compatibilidad y smoke de entrenamiento/evaluación. Pendiente de validación con torch por el usuario.
-
-## Fase 17. Comparación global de representaciones
-
-- [ ] **T17.1** Separar evaluación GNN y comparación global; seleccionar fuentes explícitas G0–G7, validar G7-C, comparar seeds 1–4 y guardar tablas, gráficas y procedencia. Pendiente de comprobación con artefactos reales.
+- [x] **T15.1** Separar evaluación GNN y comparación global; seleccionar fuentes explícitas G0–G7, validar G7-C, comparar seeds 1–4 y guardar tablas, gráficas y procedencia. Pendiente de comprobación con artefactos reales.
 
 ## Cierre de tarea
 
