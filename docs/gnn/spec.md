@@ -360,7 +360,15 @@ Responsable de:
 - generar predicciones de train y validation;
 - calcular MAE, RMSE y R²;
 - analizar cobertura y residuals;
-- comparar GNN con ML clásico.
+- conservar análisis individuales del modelo.
+
+### `10_representation_comparison.ipynb`
+
+Recoge métricas ya calculadas de G0–G7 para comparar validation en las
+seeds 1–4, con selección explícita de experimentos y cobertura nativa.
+Registra procedencia y ausencias; las medias principales requieren las cuatro
+seeds. Las comparaciones nativas pueden usar distintas poblaciones y no
+prueban equivalencia de observaciones.
 
 ## 8. Comparación con ML clásico
 

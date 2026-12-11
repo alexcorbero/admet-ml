@@ -236,7 +236,9 @@ Huber puede ser la loss inicial; MAE sigue siendo la métrica primaria.
 - evalúa train y validation;
 - calcula MAE, RMSE y R²;
 - conserva IDs/SMILES;
-- compara GNN con ML clásico.
+- conserva análisis individuales del modelo.
+
+`10_representation_comparison.ipynb` compara resultados persistidos de G0–G7.
 
 Toda tabla comparativa debe incluir como mínimo:
 

@@ -423,20 +423,9 @@ Salida principal: **checkpoint por seed + historial**.
 
 ### `09_gnn_evaluation.ipynb`
 
-Debe:
-
-1. cargar checkpoint y normalizer;
-2. generar predicciones de train/validation;
-3. calcular MAE, RMSE y R²;
-4. agregar resultados entre seeds;
-5. cargar resultados XGBoost;
-6. armonizar esquemas;
-7. comparar seed a seed;
-8. controlar cobertura;
-9. guardar resultados comunes;
-10. presentar tablas y figuras reproducibles de rendimiento por seed, comparación GNN/XGBoost, cobertura, diferencias emparejadas, generalization gap y residuos, usando solo resultados ya calculados y distinguiendo métricas nativas de intersecciones comunes.
-
-Salida principal: **tabla comparativa de modelos y resumen visual de la evaluación**.
+Debe cargar checkpoints y normalizers, generar predicciones y métricas de
+train/validation, conservar sus artefactos y presentar análisis individuales.
+La comparación global de representaciones pertenece al notebook 10.
 
 ## 6. Persistencia
 
@@ -539,7 +528,7 @@ y_pred
 residual
 ```
 
-`09_gnn_evaluation.ipynb` es responsable de adaptar los resultados clásicos a este esquema.
+`10_representation_comparison.ipynb` adapta las métricas clásicas y GNN disponibles para la comparación global.
 
 ## 8. Tests mínimos
 
@@ -562,3 +551,12 @@ Se cubrirán:
 - comparación de esquemas de resultados.
 
 Los notebooks deben ejecutar correctamente desde kernel limpio en modo smoke.
+
+## Comparación global G0–G7 (T17.1)
+
+`10_representation_comparison.ipynb` consume métricas y metadatos ya
+persistidos; `09` evalúa un único modelo GNN. El registro explícito identifica
+fuentes y experimentos; los no configurados o ausentes se señalan, sin
+sustituciones. Las métricas principales exigen las cuatro seeds 1–4. Las
+salidas se guardan bajo `data/results/comparison/global/` junto a un manifest
+con fuentes e identificadores. No se evalúan modelos ni se crean grafos.

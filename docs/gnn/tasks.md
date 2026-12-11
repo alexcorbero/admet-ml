@@ -171,6 +171,10 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 - [ ] **T16.2** Permitir seleccionar elementos fuente de curvaturas y máscaras sin filtrar rho ni cambiar grafos, persistir y recuperar la selección, integrar notebooks 08/09 y verificar dimensiones, compatibilidad y smoke de entrenamiento/evaluación. Pendiente de validación con torch por el usuario.
 
+## Fase 17. Comparación global de representaciones
+
+- [ ] **T17.1** Separar evaluación GNN y comparación global; seleccionar fuentes explícitas G0–G7, validar G7-C, comparar seeds 1–4 y guardar tablas, gráficas y procedencia. Pendiente de comprobación con artefactos reales.
+
 ## Cierre de tarea
 
 Una tarea pasa a `[x]` solo si cumple el contrato, pasan sus verificaciones, no rompe tareas previas y el cambio queda resumido.
