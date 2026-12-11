@@ -364,8 +364,9 @@ Responsable de:
 
 ### `10_representation_comparison.ipynb`
 
-Recoge métricas ya calculadas de G0–G7 para comparar validation en las
-seeds 1–4, con selección explícita de experimentos y cobertura nativa.
+Recoge métricas ya calculadas de G0, G1, G3–G6 y G7 para comparar validation en las
+seeds 1–4, con selección explícita de experimentos y cobertura nativa. G1
+contiene el bloque conjunto G1+G2; no se trata G2 como experimento independiente.
 Registra procedencia y ausencias; las medias principales requieren las cuatro
 seeds. Las comparaciones nativas pueden usar distintas poblaciones y no
 prueban equivalencia de observaciones.

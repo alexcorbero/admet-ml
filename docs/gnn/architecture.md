@@ -554,6 +554,7 @@ Los notebooks deben ejecutar correctamente desde kernel limpio en modo smoke.
 
 ## Comparación global G0–G7 (T17.1)
 
+G1 representa el bloque conjunto G1+G2; no existe G2 independiente.
 `10_representation_comparison.ipynb` consume métricas y metadatos ya
 persistidos; `09` evalúa un único modelo GNN. El registro explícito identifica
 fuentes y experimentos; los no configurados o ausentes se señalan, sin

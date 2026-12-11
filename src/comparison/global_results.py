@@ -11,7 +11,8 @@ import pandas as pd
 from src.gnn.config import GNNConfig, get_experiment_id
 
 SEEDS = (1, 2, 3, 4)
-REPRESENTATIONS = (*tuple(f'G{i}' for i in range(7)), 'G7-A', 'G7-B', 'G7-C')
+CLASSICAL_REPRESENTATIONS = ('G0', 'G1', 'G3', 'G4', 'G5', 'G6')
+REPRESENTATIONS = (*CLASSICAL_REPRESENTATIONS, 'G7-A', 'G7-B', 'G7-C')
 G7C_ID = 'gnn-g7-c-72fce21adb94ba83555508becff3995c59019d77b15131d4524f9ca30440328b'
 METRICS = ('MAE', 'RMSE', 'R2', 'coverage', 'n_samples')
 COLUMNS = ['representation', 'experiment_id', 'seed', 'split', *METRICS]
@@ -19,9 +20,9 @@ COLUMNS = ['representation', 'experiment_id', 'seed', 'split', *METRICS]
 
 def default_selection():
     """The legacy CSV is explicitly selected by model and feature-set name."""
-    result = {f'G{i}': {'kind': 'xgboost', 'metrics': 'data/results/aqsoldb/validation_metrics.csv',
-                        'predictions': 'data/results/aqsoldb/validation_predictions.csv',
-                        'features': f'G{i}', 'model': 'xgb_model'} for i in range(7)}
+    result = {rep: {'kind': 'xgboost', 'metrics': 'data/results/aqsoldb/validation_metrics.csv',
+                    'predictions': 'data/results/aqsoldb/validation_predictions.csv',
+                    'features': rep, 'model': 'xgb_model'} for rep in CLASSICAL_REPRESENTATIONS}
     result.update({'G7-A': {'kind': 'gnn', 'experiment_id': None},
                    'G7-B': {'kind': 'gnn', 'experiment_id': None},
                    'G7-C': {'kind': 'gnn', 'experiment_id': G7C_ID}})
@@ -149,13 +150,13 @@ def _gnn(root, rep, spec):
 def load_results(root, selection):
     root = Path(root)
     if set(selection) != set(REPRESENTATIONS):
-        raise ValueError('selection must specify exactly G0–G6 and G7-A/B/C')
+        raise ValueError('selection must specify G0, G1, G3–G6 and G7-A/B/C')
     rows, manifest = [], {}
     for rep in REPRESENTATIONS:
         spec = selection[rep]
         if rep.startswith('G7-') and spec.get('kind') == 'gnn':
             values, metadata = _gnn(root, rep, spec)
-        elif rep in {f'G{i}' for i in range(7)} and spec.get('kind') == 'xgboost':
+        elif rep in CLASSICAL_REPRESENTATIONS and spec.get('kind') == 'xgboost':
             if spec.get('features') != rep:
                 raise ValueError(f'{rep}: feature selection mismatch')
             values, metadata = _classic(root, rep, spec)
