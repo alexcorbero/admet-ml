@@ -115,18 +115,16 @@ class ConformerNotebookContractTests(unittest.TestCase):
             ast.parse(source)
         source = "\n".join(code)
         for required in (
-            "generate_conformers",
-            "get_lowest_energy_conformer",
-            "keep_only_conformer",
-            "AllChem.MMFFOptimizeMoleculeConfs",
-            "AllChem.UFFOptimizeMoleculeConfs",
+            "prepare_3d_molecule",
             "inspect_legacy_geometry",
             "conformers.pkl",
             "manifest.json",
             "excluded.csv",
         ):
             self.assertIn(required, source)
-        for forbidden in ("build_graph", "GNNConfig", "DataLoader", "optimizer.step(", "backward("):
+        for forbidden in ("build_graph", "GNNConfig", "DataLoader", "optimizer.step(", "backward(",
+                          "AllChem.MMFFOptimizeMoleculeConfs", "AllChem.UFFOptimizeMoleculeConfs",
+                          "def inspect_legacy_geometry", "def prepare_3d_molecule"):
             self.assertNotIn(forbidden, source)
 
 

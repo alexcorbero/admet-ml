@@ -170,9 +170,9 @@ validez no se transforman.
 
 ### `src/features/conformers.py`
 
-Utilidades compartidas de generación, optimización, selección por conf_id real, conservación y validación de conformeros. Actualmente la orquestación MMFF/UFF/fallback y la inspección legacy residen en `prepare_conformers.ipynb`. `validate_conformer_geometry` tiene una política más estricta y no debe sustituir la inspección legacy.
+Utilidades compartidas de generación, optimización, selección por conf_id real, conservación y validación de conformeros. La orquestación MMFF/UFF/fallback y la inspección legacy están centralizadas en este módulo. `validate_conformer_geometry` tiene una política más estricta y no debe sustituir la inspección legacy.
 
-T16.1 (pendiente): extraer la política completa descrita en spec `2 a una API química compartida, sin dependencias de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. Verificar paridad, incluyendo el comportamiento in situ de optimización y fallback.
+T16.1: `prepare_3d_molecule` devuelve el conformero único y su metadata o un fallo estructurado; `inspect_legacy_geometry` comprueba la geometría histórica. La API no depende de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. La paridad con RDKit queda pendiente de ejecución.
 
 ### `atom_features.py`
 
@@ -365,7 +365,7 @@ Prepara y persiste conformeros de las particiones oficiales TDC, sin alterar sus
 - Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
 - Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-El notebook reutiliza funciones auxiliares de `src/features/conformers.py` y aún contiene la orquestación química. T16.1 la centralizará manteniendo el comportamiento.
+El notebook reutiliza la API química de `src/features/conformers.py`; la paridad de T16.1 queda pendiente de validación con RDKit.
 
 Salidas: `data/conformers/aqsoldb/conformers.pkl`, `manifest.json` y `excluded.csv`. Cada registro conserva `input_row_index`, `mol_id`, `smiles`, `y`, `split`, `seed`, `mol`, `conf_id`, método, campo de fuerza, energía, fallback, advertencias y contadores atómicos. La seed de conformeros es distinta de las seeds de entrenamiento. No construye grafos, normaliza ni entrena.
 

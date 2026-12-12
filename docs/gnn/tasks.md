@@ -164,7 +164,7 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 ## Fase 16. Preparación de componentes para inferencia
 
-- [ ] **T16.1** Centralizar en `src/features/conformers.py` la política histórica de `prepare_conformers.ipynb` descrita en spec y architecture (ETKDGv3, MMFF/UFF, fallback, inspección legacy y conformero único), sin modificar geometrías, cobertura, metadata, parámetros ni artefactos históricos. Adaptar el notebook a la API compartida, independiente del target y split. Verificar paridad, selección por conf_id real, fallbacks, advertencias, errores y persistencia.
+- [ ] **T16.1** Centralizar en `src/features/conformers.py` la política histórica de `prepare_conformers.ipynb` descrita en spec y architecture (ETKDGv3, MMFF/UFF, fallback, inspección legacy y conformero único), sin modificar geometrías, cobertura, metadata, parámetros ni artefactos históricos. Adaptar el notebook a la API compartida, independiente del target y split. Verificar paridad, selección por conf_id real, fallbacks, advertencias, errores y persistencia. Implementada; pendiente de ejecutar la paridad y los tests con RDKit.
 - [ ] **T16.2** Extender `build_graph()` y los constructores de datasets para construir grafos crudos sin target experimental. Omitir `Data.y` cuando no hay target; modo explícito `target_key=None` en los constructores de datasets, conservando el target obligatorio por defecto en el flujo supervisado. Validar targets presentes; mantener features, esquema, IDs y cache experimental. Verificar paridad con grafos etiquetados, validación, batching, normalización e integración sin targets ficticios.
 
 ## Cierre de tarea
