@@ -20,74 +20,25 @@ La fusión mediante Transformer/attention queda fuera de G7.
 
 ## 2. Datos y conformeros
 
-La entrada mínima por molécula será:
+Para AqSolDB, cada registro experimental conserva `input_row_index` (origen de `row_id`), `mol_id`, SMILES original, target `y`, split oficial, semilla de conformeros, `Chem.Mol` y `conf_id` real. La fila se identifica antes de excluir moléculas. Una molécula nueva solo requiere una entrada química SMILES; no necesita target, split ni identificadores TDC.
 
-- identificador estable del registro experimental (`row_id`), distinto de `mol_id`;
-- SMILES;
-- target experimental;
-- split/seed;
-- `Chem.Mol`;
-- conformero 3D válido.
+### 2.1. Política de conformeros vigente
 
-Requisitos del conformero:
+La política histórica de comparabilidad con `03_feature_engineering.ipynb` está implementada en `notebooks/prepare_conformers.ipynb`. Se utiliza un único conformero por molécula.
 
-- generación reproducible mediante semilla;
-- misma geometría para nodos, aristas y features geométricas;
-- política única de hidrógenos;
-- no añadir, eliminar ni reordenar átomos después de fijar el conformero;
-- rechazar coordenadas no finitas o geometrías degeneradas de forma explícita;
-- contabilizar cualquier molécula excluida.
+- ETKDGv3: cinco conformeros solicitados (el pruning puede reducir el número efectivo), seed fija 42 por molécula en AqSolDB, RMS pruning 0.5 Å, un hilo de embedding e hidrógenos explícitos mediante `Chem.AddHs`.
+- Optimización de hasta 200 iteraciones, `numThreads=0` (todos los hilos disponibles).
+- MMFF si dispone de parámetros para toda la molécula; UFF solo si MMFF no dispone de parámetros y UFF sí.
+- Seleccionar el resultado convergido (status 0) de menor energía finita, conservando la correspondencia `conf_ids[i] ↔ optimization_results[i]` y devolviendo el `conf_id` real de RDKit.
+- Si el campo de fuerza aplicable no produce resultados convergidos de energía finita, o no hay parámetros de ninguno de los campos, seleccionar `conf_ids[0]`. No intentar UFF tras falta de convergencia de MMFF. Registrar `ETKDG_fallback`, campo de fuerza intentado, `force_field=null`, `energy=null` y motivo del fallback. Como la optimización histórica actúa in situ, este fallback no garantiza coordenadas ETKDG originales sin optimizar; no restaurarlas ni afirmar convergencia.
+- Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
+- Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-### 2.1. Selección del conformero
+Todos los cálculos posteriores (pos, distancias, aristas, densidad y curvatura) utilizan la misma molécula con hidrógenos explícitos y el mismo `conf_id`. El target no interviene en la preparación química. El notebook conserva las particiones oficiales, el orden original y los metadatos de preparación.
 
-G7 utilizará inicialmente **un único conformero por molécula**.
+### 2.2. API compartida (T16.1, pendiente)
 
-El conformero utilizado será el **conformero optimizado de menor energía** entre los conformeros generados con energía válida y finita.
-
-La selección debe conservar explícitamente la correspondencia entre:
-
-```text
-conf_ids[i] ↔ optimization_results[i]
-```
-
-donde `conf_ids[i]` es el identificador real asignado por RDKit al conformero correspondiente.
-
-La función encargada de seleccionar el conformero de menor energía debe devolver el **RDKit `conf_id` real**, no la posición del conformero dentro de la lista de resultados.
-
-Conceptualmente:
-
-```python
-best_position = argmin(energies)
-best_conf_id = conf_ids[best_position]
-```
-
-Todas las operaciones posteriores de G7 deben utilizar ese mismo `best_conf_id`:
-
-- extracción de `pos`;
-- construcción de aristas geométricas;
-- cálculo de distancias;
-- densidad;
-- curvatura;
-- construcción final del grafo.
-
-El `conf_id` seleccionado debe almacenarse en los metadatos del grafo y/o del manifest de generación para permitir reproducir exactamente la representación.
-
-Si no existe ningún conformero con geometría y energía válidas, la molécula se excluye de forma explícita y se registra la causa.
-
-### Política de hidrógenos
-
-Todos los módulos G7 reciben la misma molécula RDKit con hidrógenos explícitos:
-
-```text
-Chem.AddHs()
-    ↓
-conformer
-    ↓
-atom_features
-edge_features
-density_features
-graph_builder
-```
+Centralizar esta política en `src/features/conformers.py` y reutilizarla desde el notebook y, posteriormente, inferencia. La API química recibe una molécula RDKit y parámetros explícitos; devuelve la molécula con un único conformero, conf_id real y metadata de método, energía, fallback y advertencias, o un fallo explícito. No requiere target ni split. La política estricta de `validate_conformer_geometry` no sustituye a la inspección legacy. No modificar la política histórica ni regenerar caches como efecto del refactor.
 
 ## 3. Representación del grafo
 
@@ -196,9 +147,11 @@ Data(
     pos=...,        # [N, 3]
     edge_index=..., # [2, E]
     edge_attr=...,  # [E, F_edge]
-    y=...,          # [1]
+    y=...,          # [1], solo en grafos con target
 )
 ```
+
+`y` es obligatorio en los grafos supervisados de AqSolDB (shape (1,), float32 y finito). Actualmente `build_graph()` lo exige. T16.2 ampliará el constructor: cuando no exista target, `Data.y` estará ausente, sin valor ficticio. Los constructores de datasets mantendrán el modo supervisado por defecto y permitirán `target_key=None` explícitamente. Las features y su esquema serán idénticos con o sin target. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
 
 Metadatos:
 
@@ -208,6 +161,8 @@ Metadatos:
 - `row_id` (obligatorio en el cache G7 de AqSolDB; identificador entero único del registro experimental).
 
 Para AqSolDB, `row_id` es el `input_row_index` del artefacto de conformeros: posición original de la fila en la concatenación de las particiones oficiales `train_val` y `test` de TDC, antes de excluir moléculas. No se renumera tras las exclusiones. Se conservan las observaciones con nombres repetidos; no se usa `mol_id` como clave única. Los scaffold splits se obtienen de TDC sobre los datos originales y, como en G0–G6, se asignan por SMILES original dentro de `train_val`; posteriormente se intersectan sus `row_id` con el cache disponible. Se registran los IDs ausentes y se rechazan solapamientos. `row_id` es metadata, no una feature.
+
+Para moléculas nuevas no se exige `row_id` ni `mol_id` de AqSolDB. Los identificadores externos opcionales son metadata, nunca features.
 
 Los nombres y el orden de las features deben poder recuperarse programáticamente.
 
@@ -228,7 +183,7 @@ Las curvaturas inválidas deben seguir siendo distinguibles después de normaliz
 
 El normalizer debe guardarse junto al checkpoint correspondiente.
 
-### Filtrado opcional de curvaturas extremas (T14.1)
+### Filtrado opcional de curvaturas extremas (T13.1)
 
 `NormalizationConfig.curvature_outlier_policy` permite `none` (por defecto)
 o `train_quantile_mask`. Para la segunda opción, cada seed aprende **solo
@@ -248,7 +203,7 @@ La política y el percentil forman parte del `experiment_id`; **no** del
 serialización y el normalizador históricos. No se eliminarán moléculas.
 
 
-### Ablación de curvaturas H/K (T15.1)
+### Compatibilidad histórica de la ablación H/K (dentro de T14.1)
 
 `NormalizationConfig.curvature_feature_set` selecciona `all` (por defecto)
 o `hk`. La opción `hk` requiere curvaturas activadas; conserva en el grafo
@@ -265,7 +220,7 @@ el filtrado P99.9 con el cambio de representación. La elección `hk` forma
 parte del `experiment_id`, pero no del `graph_config_id`. La opción `all`
 debe conservar los IDs y artefactos `config.json`/`normalizer.json` anteriores.
 
-### Selección configurable DG (T16.1)
+### Selección configurable DG (T14.1)
 
 `NormalizationConfig.dg_features` selecciona cualquier subconjunto de `rho`,
 `H`, `K`, `kmin` y `kmax`, incluido el vacío, para todos los canales G7-C.
@@ -278,7 +233,7 @@ se registran en la configuración y el normalizador, distinguen experimentos
 y reutilizan los grafos crudos y su `graph_config_id`. En el notebook 08 se
 configura mediante `DG_FEATURES`.
 
-### Selección de elementos fuente de curvatura (T16.2)
+### Selección de elementos fuente de curvatura (T14.2)
 
 `NormalizationConfig.curvature_source_elements` selecciona canales fuente del
 vocabulario configurado, incluido el canal `Other`; `None` conserva todos.
@@ -322,6 +277,10 @@ de la geometría, como distancias, Gaussian RBF, densidad y curvatura.
 
 ## 7. Flujo experimental
 
+### `prepare_conformers.ipynb`
+
+Prepara y persiste un conformero por registro según la sección 2, con manifest y exclusiones. No construye grafos, normaliza ni entrena. T16.1 extraerá la política química compartida sin alterar este flujo.
+
 ### `07_gnn_graph_generation.ipynb`
 
 Responsable de:
@@ -338,7 +297,7 @@ No normaliza ni entrena.
 Responsable de:
 
 - cargar grafos;
-- recuperar scaffold splits;
+- recuperar los scaffold splits TDC para las seeds oficiales 1–5, con partición y normalizador propios por seed;
 - ajustar el normalizer solo con train;
 - crear DataLoaders;
 - entrenar;
@@ -362,7 +321,7 @@ Responsable de:
 - analizar cobertura y residuals;
 - conservar análisis individuales del modelo.
 
-### `10_representation_comparison.ipynb`
+### `10_representation_comparison.ipynb` (T15.1)
 
 Recoge métricas ya calculadas de G0, G1, G3–G6 y G7 para comparar validation en las
 seeds 1–4, con selección explícita de experimentos y cobertura nativa. G1
@@ -472,7 +431,7 @@ El cache debe identificar al menos:
 
 Los grafos crudos no incluirán normalización dependiente del split.
 
-### Identificación de variantes experimentales
+### Identificación de variantes experimentales (T12.1)
 
 La variante se deriva de las features de nodo habilitadas:
 
@@ -521,6 +480,9 @@ Esquema obligatorio por registro:
 - seed
 - mol
 - conf_id
+- input_row_index
+- metadata de método, campo de fuerza utilizado/intento, energía, fallback, advertencias geométricas y contadores atómicos.
+
 Registro de exclusiones:
 
 Un archivo independiente con el identificador de la molécula y el motivo de exclusión.

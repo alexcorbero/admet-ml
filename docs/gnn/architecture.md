@@ -13,7 +13,8 @@ admet-ml/
 │       └── comparison/
 │
 ├── src/
-│   ├── features/                  # G0–G6
+│   ├── features/                  # G0–G6 y utilidades compartidas
+│   │   └── conformers.py
 │   ├── gnn/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -28,10 +29,11 @@ admet-ml/
 │       └── gnn.py
 │
 ├── notebooks/
-│   ├── prepare_aqsoldb_conformers.ipynb
+│   ├── prepare_conformers.ipynb
 │   ├── 07_gnn_graph_generation.ipynb
 │   ├── 08_gnn_training.ipynb
-│   └── 09_gnn_evaluation.ipynb
+│   ├── 09_gnn_evaluation.ipynb
+│   └── 10_representation_comparison.ipynb
 │
 ├── tests/
 │   └── gnn/
@@ -50,7 +52,7 @@ admet-ml/
                   AqSolDB
                      │
                      ▼
-        prepare_aqsoldb_conformers
+        prepare_conformers
                      │
                      ▼
              RDKit MolFromSmiles
@@ -65,14 +67,15 @@ admet-ml/
              Optimize conformers
                      │
                      ▼
-          Select lowest valid energy
+      Select lowest converged finite energy
+       or explicit first-conformer fallback
                      │
                      ▼
-            Validate 3D geometry
+        Inspect geometry (legacy policy)
                      │
               ┌──────┴──────┐
               ▼             ▼
-         Valid mols      Excluded mols
+     Valid mols (+ warnings)   Excluded mols
               │             │
               ▼             ▼
        conformers.pkl   excluded.csv
@@ -104,8 +107,8 @@ admet-ml/
                    09_gnn_evaluation
                            │
                            ▼
-                   common comparison
-                   ```
+          10_representation_comparison
+```
 
 ## 3. Dependencias
 
@@ -164,6 +167,12 @@ Debe ser serializable y no depender de RDKit/PyTorch.
 `AtomicFeaturesConfig.density_transform` controla la transformación numérica
 de las features DG continuas (`identity` o `signed_log1p`). Las máscaras de
 validez no se transforman.
+
+### `src/features/conformers.py`
+
+Utilidades compartidas de generación, optimización, selección por conf_id real, conservación y validación de conformeros. Actualmente la orquestación MMFF/UFF/fallback y la inspección legacy residen en `prepare_conformers.ipynb`. `validate_conformer_geometry` tiene una política más estricta y no debe sustituir la inspección legacy.
+
+T16.1 (pendiente): extraer la política completa descrita en spec `2 a una API química compartida, sin dependencias de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. Verificar paridad, incluyendo el comportamiento in situ de optimización y fallback.
 
 ### `atom_features.py`
 
@@ -233,9 +242,9 @@ get_graph_feature_names(config)
 build_graph(...)
 ```
 
-Responsabilidad: componer un `torch_geometric.data.Data`.
+Responsabilidad: componer un `torch_geometric.data.Data` a partir del conformero preparado, sin generar geometrías ni ajustar scalers.
 
-No ajusta scalers.
+Actualmente `build_graph(mol, conf_id, config, y, ...)` exige target. T16.2 (pendiente) permitirá omitirlo: no crear `Data.y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado.
 
 ### `normalizer.py`
 
@@ -250,7 +259,7 @@ transform_graphs(graphs)
 
 Responsabilidad: normalización ajustada exclusivamente con train.
 
-T14.1: el normalizador admite `none` y `train_quantile_mask`.
+T13.1: el normalizador admite `none` y `train_quantile_mask`.
 La configuración de normalización pertenece al experimento (no a la caché).
 En modo filtrado, `fit` aprende umbrales por canal sobre `abs(H)` y
 `abs(K)` en train (mínimo 100 observaciones válidas) y excluye conjuntamente
@@ -261,7 +270,7 @@ las cuatro curvaturas de un canal cuando alguno excede su umbral.
 la política histórica `none`.
 
 
-T15.1: el normalizador puede proyectar las características DG crudas (6
+Compatibilidad histórica H/K (T14.1): el normalizador puede proyectar las características DG crudas (6
 columnas por canal) a la vista de entrada `hk` (4 columnas: densidad,
 H, K, máscara), eliminando ambas curvaturas principales **después** de
 normalizar. `fit` no ajusta estadísticas de columnas descartadas.
@@ -271,14 +280,14 @@ sin modificar. La configuración seleccionada se verifica al cargar
 para identificar explícitamente la selección. Los modelos GINE consumen
 las dimensiones resultantes mediante el encoder dinámico.
 
-T16.1 generaliza la proyección a subconjuntos DG arbitrarios. Los nombres se
+T14.1 generaliza la proyección a subconjuntos DG arbitrarios. Los nombres se
 resuelven sobre el esquema crudo y en su orden original; las máscaras se
 retienen solo si hay curvaturas seleccionadas. La selección vacía también
 reconstruye `x` y `x_dg`. El normalizador v4 persiste y valida las selecciones
 nuevas; las opciones históricas `all` y `hk` mantienen sus formatos e IDs.
 El filtrado opcional de outliers conserva sus umbrales y criterios originales.
 
-T16.2 restringe en la misma proyección las curvaturas y máscaras por canal
+T14.2 restringe en la misma proyección las curvaturas y máscaras por canal
 fuente, conservando todas las densidades seleccionadas. La selección se valida
 contra el esquema de canales y se persiste en normalizer v5; las versiones
 anteriores siguen vigentes para selecciones históricas. Si se emplea filtrado
@@ -294,7 +303,7 @@ Responsabilidad:
 - seleccionar subsets por IDs de split (`row_id` para AqSolDB; `mol_id` original puede repetirse);
 - validar compatibilidad del cache.
 
-No decide los scaffold splits.
+No decide los scaffold splits. Actualmente los constructores de datasets exigen target. T16.2 añadirá el modo explícito `target_key=None`, manteniendo el modo supervisado por defecto (`target_key="y"`) y rechazando targets ausentes o inválidos en este último. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
 
 ### `src/models/gnn.py`
 
@@ -344,48 +353,21 @@ El modelo consume:
 
 ## 5. Notebooks
 
-### `prepare_aqsoldb_conformers.ipynb`
+### `prepare_conformers.ipynb`
 
-Responsable de preparar y persistir los conformers 3D de AqSolDB.
+Prepara y persiste conformeros de las particiones oficiales TDC, sin alterar sus filas, SMILES, targets ni splits. Política histórica vigente (spec `2):
 
-Debe:
+- ETKDGv3: cinco conformeros solicitados (el pruning puede reducir el número efectivo), seed fija 42 por molécula en AqSolDB, RMS pruning 0.5 Å, un hilo de embedding e hidrógenos explícitos mediante `Chem.AddHs`.
+- Optimización de hasta 200 iteraciones, `numThreads=0` (todos los hilos disponibles).
+- MMFF si dispone de parámetros para toda la molécula; UFF solo si MMFF no dispone de parámetros y UFF sí.
+- Seleccionar el resultado convergido (status 0) de menor energía finita, conservando la correspondencia `conf_ids[i] ↔ optimization_results[i]` y devolviendo el `conf_id` real de RDKit.
+- Si el campo de fuerza aplicable no produce resultados convergidos de energía finita, o no hay parámetros de ninguno de los campos, seleccionar `conf_ids[0]`. No intentar UFF tras falta de convergencia de MMFF. Registrar `ETKDG_fallback`, campo de fuerza intentado, `force_field=null`, `energy=null` y motivo del fallback. Como la optimización histórica actúa in situ, este fallback no garantiza coordenadas ETKDG originales sin optimizar; no restaurarlas ni afirmar convergencia.
+- Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
+- Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-1. Cargar las particiones oficiales de AqSolDB (`train_val` y `test`).
-2. Conservar los identificadores, SMILES, targets y splits originales.
-3. Generar moléculas RDKit a partir de los SMILES.
-4. Añadir hidrógenos explícitos.
-5. Generar varios conformers por molécula mediante ETKDG.
-6. Optimizar los conformers utilizando un campo de fuerza definido.
-7. Seleccionar el conformer optimizado de menor energía válida y finita.
-8. Validar las coordenadas y la geometría 3D.
-9. Registrar explícitamente las moléculas excluidas y sus causas.
-10. Persistir los conformers seleccionados y sus metadatos.
+El notebook reutiliza funciones auxiliares de `src/features/conformers.py` y aún contiene la orquestación química. T16.1 la centralizará manteniendo el comportamiento.
 
-Debe reutilizar las funciones existentes en `src/features/conformers.py`.
-
-Salida principal:
-
-- `data/conformers/aqsoldb/conformers.pkl`
-- `data/conformers/aqsoldb/manifest.json`
-- `data/conformers/aqsoldb/excluded.csv`
-
-Cada registro válido debe contener:
-
-- `mol_id`
-- `smiles`
-- `y`
-- `split`
-- `seed`
-- `mol`
-- `conf_id`
-
-El campo `seed` representa la semilla utilizada para generar los conformers, no la semilla de entrenamiento.
-
-El campo `conf_id` debe contener el identificador real del conformer seleccionado en RDKit.
-
-El notebook no construye grafos, no normaliza features y no entrena modelos.
-
-La generación de conformers es una etapa independiente y previa a la generación de grafos.
+Salidas: `data/conformers/aqsoldb/conformers.pkl`, `manifest.json` y `excluded.csv`. Cada registro conserva `input_row_index`, `mol_id`, `smiles`, `y`, `split`, `seed`, `mol`, `conf_id`, método, campo de fuerza, energía, fallback, advertencias y contadores atómicos. La seed de conformeros es distinta de las seeds de entrenamiento. No construye grafos, normaliza ni entrena.
 
 ### `07_gnn_graph_generation.ipynb`
 
@@ -399,7 +381,7 @@ Debe:
 6. registrar fallos;
 7. guardar cache y manifest.
 
-Salida principal: **grafos crudos**.
+Salida principal: **grafos crudos supervisados de AqSolDB**, con target experimental obligatorio. T16.2 no altera este flujo ni sus caches.
 
 Cada grafo de AqSolDB conserva el `mol_id` original y el `row_id` único, copiado de `input_row_index` de `conformers.pkl`. El cache declara `row_id_policy="tdc_train_val_then_test_v1"`; los caches previos sin esta metadata no son compatibles con 08 y se regeneran a partir de los conformeros existentes. El índice se define antes de las exclusiones y no se modifica.
 
@@ -417,7 +399,7 @@ Debe:
 8. aplicar early stopping por MAE;
 9. guardar best checkpoint y normalizer.
 
-El notebook ofrece `SMOKE_MODE` (por defecto `True`): en smoke ejecuta solo la primera seed, hasta dos grafos de train y de validation y una época; ajusta el normalizer con el subconjunto de train, guarda y restaura el checkpoint en un directorio temporal, sin escribir artefactos experimentales. Con `SMOKE_MODE = False`, ejecuta todas las seeds sobre los scaffold splits completos disponibles, con la configuración experimental, inicialización independiente de RNG, DataLoaders, modelo y optimizador por seed, y persistencia y restauración según la sección 6.
+El notebook ofrece `SMOKE_MODE` (actualmente `False` en el notebook): en smoke ejecuta solo la primera seed, hasta dos grafos de train y de validation y una época; ajusta el normalizer con el subconjunto de train, guarda y restaura el checkpoint en un directorio temporal, sin escribir artefactos experimentales. Con `SMOKE_MODE = False`, ejecuta las seeds oficiales 1–5 sobre sus respectivos scaffold splits completos disponibles, con la configuración experimental, inicialización independiente de RNG, DataLoaders, modelo y optimizador por seed, y persistencia y restauración según la sección 6.
 
 Salida principal: **checkpoint por seed + historial**.
 
@@ -463,6 +445,7 @@ data/graphs/aqsoldb/<graph_config_id>/
 data/models/gnn/<experiment_id>/<seed>/
 ├── config.json
 ├── model.pt
+├── split_metadata.json
 └── normalizer.*
 
 data/results/gnn/<experiment_id>/
@@ -552,7 +535,7 @@ Se cubrirán:
 
 Los notebooks deben ejecutar correctamente desde kernel limpio en modo smoke.
 
-## Comparación global G0–G7 (T17.1)
+## Comparación global G0–G7 (T15.1)
 
 G1 representa el bloque conjunto G1+G2; no existe G2 independiente.
 `10_representation_comparison.ipynb` consume métricas y metadatos ya

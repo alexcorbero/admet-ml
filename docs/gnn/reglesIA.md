@@ -1,6 +1,6 @@
 ---
 nombre: reglesIA.md
-version: "1.1"
+version: "1.2"
 descripcion: Reglas de programación agéntica para G7
 ---
 
@@ -95,41 +95,17 @@ Verificar:
 
 ### Preparación y persistencia de conformers
 
-El notebook `prepare_aqsoldb_conformers.ipynb` es el único responsable de generar y persistir los conformers iniciales de AqSolDB.
+El notebook vigente es `prepare_conformers.ipynb`. Preservar la política histórica de spec `2:
 
-El agente debe:
+- ETKDGv3: cinco conformeros solicitados (el pruning puede reducir el número efectivo), seed fija 42 por molécula en AqSolDB, RMS pruning 0.5 Å, un hilo de embedding e hidrógenos explícitos mediante `Chem.AddHs`.
+- Optimización de hasta 200 iteraciones, `numThreads=0` (todos los hilos disponibles).
+- MMFF si dispone de parámetros para toda la molécula; UFF solo si MMFF no dispone de parámetros y UFF sí.
+- Seleccionar el resultado convergido (status 0) de menor energía finita, conservando la correspondencia `conf_ids[i] ↔ optimization_results[i]` y devolviendo el `conf_id` real de RDKit.
+- Si el campo de fuerza aplicable no produce resultados convergidos de energía finita, o no hay parámetros de ninguno de los campos, seleccionar `conf_ids[0]`. No intentar UFF tras falta de convergencia de MMFF. Registrar `ETKDG_fallback`, campo de fuerza intentado, `force_field=null`, `energy=null` y motivo del fallback. Como la optimización histórica actúa in situ, este fallback no garantiza coordenadas ETKDG originales sin optimizar; no restaurarlas ni afirmar convergencia.
+- Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
+- Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-- utilizar las particiones oficiales de AqSolDB sin modificar sus filas;
-- conservar `mol_id`, `smiles`, `y` y `split`;
-- generar conformers de forma reproducible;
-- utilizar una semilla explícita y registrar la semilla efectiva utilizada;
-- reutilizar `src/features/conformers.py`;
-- mantener una única política de hidrógenos;
-- conservar los hidrógenos explícitos;
-- generar varios conformers y seleccionar uno por molécula;
-- seleccionar el conformer optimizado de menor energía válida y finita;
-- conservar el `conf_id` real devuelto por RDKit;
-- validar coordenadas finitas y geometrías no degeneradas;
-- registrar todas las moléculas excluidas y sus motivos.
-
-Restricciones:
-
-- no eliminar hidrógenos después de generar los conformers;
-- no añadir, eliminar ni reordenar átomos después de fijar la geometría;
-- no seleccionar conformers utilizando el target experimental;
-- no cambiar los splits oficiales;
-- no seleccionar un conformer utilizando únicamente su posición en una lista;
-- no mezclar energías calculadas con diferentes campos de fuerza;
-- no excluir moléculas silenciosamente;
-- no sustituir geometrías inválidas por geometrías artificiales.
-
-Si una molécula no puede generar un conformer válido, debe quedar registrada como excluida.
-
-Si no se dispone de parámetros para el campo de fuerza seleccionado, debe registrarse el fallo. No se debe cambiar silenciosamente a otro campo de fuerza.
-
-El artefacto persistido debe contener una única representación seleccionada por molécula.
-
-Todas las operaciones posteriores de G7 deben utilizar el mismo `conf_id` almacenado.
+Conservar los registros y splits oficiales, `input_row_index` y metadata; no seleccionar conformeros mediante el target. No sustituir la inspección legacy por `validate_conformer_geometry` estricta. T16.1 centralizará esta política en `src/features/conformers.py`, sin alterar resultados ni cobertura. No duplicar la lógica química en futuros notebooks de inferencia.
 
 ## 6. Modelo
 
@@ -158,13 +134,13 @@ Cualquier cambio de GINE requiere actualizar antes la arquitectura.
 
 ## 7. Notebook de preparación de conformers
 
-`prepare_aqsoldb_conformers.ipynb`:
+`prepare_conformers.ipynb`:
 
 - carga las particiones oficiales de AqSolDB;
 - genera conformers 3D;
 - optimiza las geometrías;
-- selecciona el conformer válido de menor energía;
-- valida la geometría;
+- selecciona el conformero convergido de menor energía finita o aplica el fallback explícito de la política histórica;
+- comprueba la integridad geométrica y registra advertencias legacy no excluyentes;
 - registra moléculas excluidas;
 - guarda el artefacto de conformers y su manifest.
 
@@ -208,11 +184,15 @@ No:
 
 Si el artefacto de conformers no existe o es incompatible, debe detenerse explícitamente.
 
+### Grafos sin target (T16.2, pendiente)
+
+No inventar targets para inferencia (ni cero ni NaN). El grafo sin target no contiene `Data.y`. Los constructores de datasets exigen target por defecto y solo admiten su ausencia en modo explícito `target_key=None`. Validar targets presentes y preservar features, IDs, cache supervisado y comportamiento previo. No mezclar grafos sin target con el cache experimental de AqSolDB.
+
 ## 9. Notebook 08 — entrenamiento
 
 `08_gnn_training.ipynb` debe:
 
-- fijar seeds;
+- utilizar las seeds oficiales 1–5, con scaffold split y normalizador propios por seed;
 - ajustar normalizer solo con train;
 - crear DataLoaders;
 - usar correctamente `train()`/`eval()`;
@@ -328,7 +308,7 @@ No se debe concluir superioridad a partir de splits distintos o poblaciones dist
 - commits con ID de tarea;
 - no hacer merge a `main` sin aprobación;
 - no mezclar tareas sin necesidad;
-- mantener 07 = grafos, 08 = training, 09 = evaluación.
+- mantener 07 = grafos, 08 = training, 09 = evaluación, 10 = comparación global.
 
 ## 14. Cambios de diseño
 
