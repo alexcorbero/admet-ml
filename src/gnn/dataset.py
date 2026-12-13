@@ -137,15 +137,16 @@ def build_graph_dataset(
     *,
     molecule_key: str = "mol",
     conf_id_key: str = "conf_id",
-    target_key: str = "y",
+    target_key: str | None = "y",
     smiles_key: str = "smiles",
     mol_id_key: str = "mol_id",
     row_id_key: str | None = None,
 ) -> list[Any]:
     """Build raw graphs for an ordered iterable of molecule records.
 
-    Each record must contain a molecule, its selected conformer ID, target,
-    SMILES, and stable molecule ID. Records are converted in input order and
+    By default each record must contain a molecule, conformer ID, target,
+    SMILES, and stable molecule ID. With ``target_key=None`` the target is
+    omitted and SMILES and molecule ID become optional. Records retain order and
     each graph is built through :func:`src.gnn.graph_builder.build_graph`.
     If ``row_id_key`` is supplied, the original experimental row ID is required
     and propagated independently of the molecule name.
@@ -160,10 +161,11 @@ def build_graph_dataset(
     field_names = {
         "molecule": molecule_key,
         "conf_id": conf_id_key,
-        "target": target_key,
         "smiles": smiles_key,
         "mol_id": mol_id_key,
     }
+    if target_key is not None:
+        field_names["target"] = target_key
     if row_id_key is not None:
         field_names["row_id"] = row_id_key
     if any(not isinstance(name, str) or not name for name in field_names.values()):
@@ -181,6 +183,7 @@ def build_graph_dataset(
             label
             for label, field_name in field_names.items()
             if field_name not in record
+            and not (target_key is None and label in {"smiles", "mol_id"})
         ]
         if missing:
             raise ValueError(
@@ -188,14 +191,17 @@ def build_graph_dataset(
                 f"{', '.join(missing)}."
             )
 
+        if target_key is not None and record[target_key] is None:
+            raise TypeError("y is required and cannot be None.")
+
         graphs.append(
             build_graph(
                 record[molecule_key],
                 conf_id=record[conf_id_key],
                 config=config,
-                y=record[target_key],
-                smiles=record[smiles_key],
-                mol_id=record[mol_id_key],
+                **({"y": record[target_key]} if target_key is not None else {}),
+                smiles=record.get(smiles_key),
+                mol_id=record.get(mol_id_key),
                 **({"row_id": record[row_id_key]} if row_id_key is not None else {}),
             )
         )
@@ -209,7 +215,7 @@ def build_graph_dataset_with_report(
     *,
     molecule_key: str = "mol",
     conf_id_key: str = "conf_id",
-    target_key: str = "y",
+    target_key: str | None = "y",
     smiles_key: str = "smiles",
     mol_id_key: str = "mol_id",
     row_id_key: str | None = None,
@@ -221,6 +227,7 @@ def build_graph_dataset_with_report(
     Configuration and field-name errors remain fatal because they invalidate
     the whole generation run. No persistence or cache handling is performed.
     ``row_id_key`` optionally propagates the original experimental row ID.
+    With ``target_key=None``, targets are omitted and identifiers are optional.
     """
     if not isinstance(config, GNNConfig):
         raise TypeError("config must be a GNNConfig instance.")
@@ -228,10 +235,11 @@ def build_graph_dataset_with_report(
     field_names = {
         "molecule": molecule_key,
         "conf_id": conf_id_key,
-        "target": target_key,
         "smiles": smiles_key,
         "mol_id": mol_id_key,
     }
+    if target_key is not None:
+        field_names["target"] = target_key
     if row_id_key is not None:
         field_names["row_id"] = row_id_key
     if any(not isinstance(name, str) or not name for name in field_names.values()):
@@ -254,6 +262,7 @@ def build_graph_dataset_with_report(
                 label
                 for label, field_name in field_names.items()
                 if field_name not in record
+                and not (target_key is None and label in {"smiles", "mol_id"})
             ]
             if missing:
                 raise ValueError(
@@ -261,13 +270,16 @@ def build_graph_dataset_with_report(
                     f"{', '.join(missing)}."
                 )
 
+            if target_key is not None and record[target_key] is None:
+                raise TypeError("y is required and cannot be None.")
+
             graph = build_graph(
                 record[molecule_key],
                 conf_id=record[conf_id_key],
                 config=config,
-                y=record[target_key],
-                smiles=record[smiles_key],
-                mol_id=record[mol_id_key],
+                **({"y": record[target_key]} if target_key is not None else {}),
+                smiles=record.get(smiles_key),
+                mol_id=record.get(mol_id_key),
                 **({"row_id": record[row_id_key]} if row_id_key is not None else {}),
             )
         except Exception as exc:
@@ -286,8 +298,8 @@ def build_graph_dataset_with_report(
         successes.append(
             GraphBuildSuccess(
                 record_index=record_index,
-                mol_id=record[mol_id_key],
-                smiles=record[smiles_key],
+                mol_id=record.get(mol_id_key),
+                smiles=record.get(smiles_key),
                 graph=graph,
             )
         )
@@ -324,9 +336,17 @@ def save_graph_dataset(
 
     from pathlib import Path
 
+    target = Path(path)
+    is_aqsoldb_cache = (
+        str(archive_metadata.get("dataset", "")).lower() in {"aqsoldb", "solubility_aqsoldb"}
+        or archive_metadata.get("row_id_policy") == "tdc_train_val_then_test_v1"
+        or "aqsoldb" in (part.lower() for part in target.parts)
+    )
+    if is_aqsoldb_cache and any(getattr(graph, "y", None) is None for graph in raw_graphs):
+        raise ValueError("AqSolDB graph caches require a target for every graph.")
+
     import torch
 
-    target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "graphs": raw_graphs,

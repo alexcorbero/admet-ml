@@ -6,6 +6,8 @@ import numpy as np
 
 from .config import GNNConfig
 
+_TARGET_MISSING = object()
+
 
 def get_node_feature_names(config: GNNConfig) -> tuple[str, ...]:
     """Return the ordered column names for the concatenated ``Data.x``.
@@ -111,7 +113,7 @@ def _validate_graph_data(data, config: GNNConfig, torch) -> None:
         ):
             raise ValueError(f"{field_name} contains NaN or infinite values.")
 
-    if hasattr(data, "y"):
+    if getattr(data, "y", None) is not None:
         if tuple(data.y.shape) != (1,):
             raise ValueError(f"y must have shape (1,); got {tuple(data.y.shape)}.")
         if data.y.dtype != torch.float32:
@@ -129,7 +131,7 @@ def build_graph(
     mol,
     conf_id: int,
     config: GNNConfig,
-    y: float,
+    y: float = _TARGET_MISSING,
     smiles: str | None = None,
     mol_id: str | int | None = None,
     row_id: int | None = None,
@@ -137,7 +139,8 @@ def build_graph(
     """Build the raw PyTorch Geometric graph tensors for one molecule.
 
     This task composes the already-scoped atom, density, and edge builders.
-    ``y`` is the required experimental target. The optional identifiers are
+    Omit ``y`` for an unlabeled graph. An explicitly supplied ``y`` must be
+    a finite scalar target; ``None`` remains invalid. The optional identifiers are
     attached without changing any node or edge feature tensor. The selected
     conformer ID is always stored so the graph representation remains
     reproducible.
@@ -180,9 +183,10 @@ def build_graph(
             np.ascontiguousarray(edge_attr)
         ).float(),
         num_nodes=int(mol.GetNumAtoms()),
-        y=torch.tensor([y], dtype=torch.float32),
     )
 
+    if y is not _TARGET_MISSING:
+        data.y = torch.tensor([y], dtype=torch.float32)
     if smiles is not None:
         data.smiles = smiles
     if mol_id is not None:

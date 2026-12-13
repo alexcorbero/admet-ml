@@ -151,7 +151,7 @@ Data(
 )
 ```
 
-`y` es obligatorio en los grafos supervisados de AqSolDB (shape (1,), float32 y finito). Actualmente `build_graph()` lo exige. T16.2 ampliará el constructor: cuando no exista target, `Data.y` estará ausente, sin valor ficticio. Los constructores de datasets mantendrán el modo supervisado por defecto y permitirán `target_key=None` explícitamente. Las features y su esquema serán idénticos con o sin target. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
+`y` es obligatorio en los grafos supervisados de AqSolDB (shape (1,), float32 y finito). T16.2 permite omitir `y` en `build_graph()`: cuando no exista target, `Data.y` estará ausente, sin valor ficticio. Los constructores de datasets mantienen el modo supervisado por defecto y admiten `target_key=None` explícitamente. Las features y su esquema serán idénticos con o sin target. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
 
 Metadatos:
 

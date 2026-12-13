@@ -244,7 +244,7 @@ build_graph(...)
 
 Responsabilidad: componer un `torch_geometric.data.Data` a partir del conformero preparado, sin generar geometrías ni ajustar scalers.
 
-Actualmente `build_graph(mol, conf_id, config, y, ...)` exige target. T16.2 (pendiente) permitirá omitirlo: no crear `Data.y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado.
+T16.2 permite omitir `y` en `build_graph(mol, conf_id, config, ...)`: no crear el campo `y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado. La validación queda pendiente de revisión del usuario.
 
 ### `normalizer.py`
 
@@ -303,7 +303,7 @@ Responsabilidad:
 - seleccionar subsets por IDs de split (`row_id` para AqSolDB; `mol_id` original puede repetirse);
 - validar compatibilidad del cache.
 
-No decide los scaffold splits. Actualmente los constructores de datasets exigen target. T16.2 añadirá el modo explícito `target_key=None`, manteniendo el modo supervisado por defecto (`target_key="y"`) y rechazando targets ausentes o inválidos en este último. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
+No decide los scaffold splits. Los constructores de datasets admiten el modo explícito `target_key=None`, manteniendo el modo supervisado por defecto (`target_key="y"`) y rechazando targets ausentes o inválidos en este último. Los grafos sin target no se incorporan al cache experimental de AqSolDB.
 
 ### `src/models/gnn.py`
 

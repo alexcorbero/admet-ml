@@ -107,6 +107,11 @@ class GraphBuilderTests(unittest.TestCase):
                 smiles="CO",
                 mol_id=42,
             )
+            unlabeled = build_graph(mol, conf_id=7, config=config, smiles="CO", mol_id=42)
+
+        self.assertFalse(hasattr(unlabeled, "y"))
+        for field in ("z", "x", "x_chem", "x_dg", "pos", "edge_index", "edge_attr"):
+            np.testing.assert_array_equal(getattr(unlabeled, field).values, getattr(data, field).values)
 
         np.testing.assert_array_equal(data.z.values, [6, 8])
         np.testing.assert_array_equal(
@@ -127,16 +132,16 @@ class GraphBuilderTests(unittest.TestCase):
         self.assertEqual(data.mol_id, "42")
         np.testing.assert_array_equal(data.conf_id.values, [7])
 
-        atom_module.build_atom_features.assert_called_once_with(
+        atom_module.build_atom_features.assert_called_with(
             mol, config.atomic_features
         )
-        density_module.build_density_features.assert_called_once_with(
+        density_module.build_density_features.assert_called_with(
             mol, 7, config.atomic_features
         )
-        edge_module.build_edge_features.assert_called_once_with(
+        edge_module.build_edge_features.assert_called_with(
             mol, 7, config.graph
         )
-        coordinates_module.get_coordinates.assert_called_once_with(mol, 7)
+        coordinates_module.get_coordinates.assert_called_with(mol, 7)
 
     def test_invalid_config_type_is_rejected_before_dependency_imports(self):
         with self.assertRaises(TypeError):
@@ -145,10 +150,6 @@ class GraphBuilderTests(unittest.TestCase):
     def test_target_is_required(self):
         with self.assertRaisesRegex(TypeError, "y is required"):
             build_graph(None, conf_id=0, config=GNNConfig(), y=None)
-
-    def test_target_argument_cannot_be_omitted(self):
-        with self.assertRaises(TypeError):
-            build_graph(None, conf_id=0, config=GNNConfig())
 
     def _valid_data(self):
         return _FakeData(
