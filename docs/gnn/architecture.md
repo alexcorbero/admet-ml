@@ -570,7 +570,7 @@ T17.3 añade `build_internal_splits`, `validate_internal_manifest`, `save_intern
 
 La celda 5 conserva las validaciones semánticas fail-closed de las APIs públicas de carga, intersección y persistencia de manifests. Algunas auditorías químicas del manifest externo se repiten; reducirlas requiere una API compartida de manifests validados y queda fuera de esta tarea.
 
-09: seleccionar protocolo/experimento/seeds explícitamente; reconstruir splits a partir de metadata persistida, no recalcularlos. Nuevo protocolo seeds 1–5; conservar selección explícita de seeds históricas, incluida seed 0 cuando corresponda. Evalúa train/validation, no ajusta ni evalúa test. 10: comparación histórica legacy (seeds 1–4), rechazar mezcla de protocolos y etiquetar procedencia. Evaluación del sistema calibrado corresponde a 13; no añadir sus métricas a la comparación legacy.
+09: seleccionar protocolo, experimento y seeds explícitamente; legacy conserva seeds 0–4 por defecto y calibrated_80_10_10 usa seeds 1–5. Recuperar row_ids de metadata del checkpoint y verificarla contra el sidecar; para calibrated, cargar y validar los manifests congelados y confirmar que las seeds comparten ambos digests y asignaciones, sin volver a generar splits. Evaluar solo train/validation. El smoke evalúa hasta dos grafos por partición en una seed y guarda en un directorio temporal. 10: comparación histórica legacy (seeds 1–4); rechazar configs y resultados GNN calibrated, conservar las fuentes históricas y etiquetar procedencia. Evaluación del sistema calibrado corresponde a 13; no añadir sus métricas a la comparación legacy.
 
 ### 9.2. Inference (T17.6–T17.11)
 

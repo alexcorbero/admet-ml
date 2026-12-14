@@ -7,9 +7,12 @@ import numpy as np
 import pandas as pd
 from src.comparison.global_results import (
     COLUMNS, G7C_ID, SEEDS, aggregate_validation, default_selection, generalization_gap, load_results,
-    _verify_gnn_config,
+    _gnn, _verify_gnn_config,
 )
-from src.gnn.config import AtomicFeaturesConfig, GNNConfig, NormalizationConfig
+from src.gnn.config import (
+    AtomicFeaturesConfig, GNNConfig, NormalizationConfig, SplitProtocolConfig,
+    get_experiment_id,
+)
 
 
 class GlobalComparisonTests(unittest.TestCase):
@@ -83,6 +86,34 @@ class GlobalComparisonTests(unittest.TestCase):
             pd.DataFrame(records).to_csv(metrics_dir / 'metrics.csv', index=False)
             with self.assertRaises(ValueError):
                 load_results(root, default_selection())
+
+    def test_global_comparison_rejects_calibrated_config(self):
+        config = GNNConfig(split_protocol=SplitProtocolConfig(
+            protocol="calibrated_80_10_10", manifest_digest="a" * 64
+        ))
+        experiment_id = get_experiment_id(config)
+        with self.assertRaisesRegex(ValueError, "only accepts legacy"):
+            _verify_gnn_config(config, "G7-A", experiment_id)
+
+    def test_global_comparison_rejects_calibrated_metric_rows(self):
+        config = GNNConfig()
+        experiment_id = get_experiment_id(config)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metrics_dir = root / "data/results/gnn" / experiment_id
+            metrics_dir.mkdir(parents=True)
+            model_seed = root / "data/models/gnn" / experiment_id / "1"
+            model_seed.mkdir(parents=True)
+            (model_seed / "config.json").write_text(config.to_json())
+            pd.DataFrame([{
+                "variant": experiment_id, "seed": 1, "split": "validation",
+                "MAE": 1.0, "RMSE": 1.2, "R2": 0.5,
+                "coverage": 0.9, "n_samples": 10,
+                "split_protocol": "calibrated_80_10_10",
+                "external_manifest_digest_sha256": "a" * 64,
+            }]).to_csv(metrics_dir / "metrics.csv", index=False)
+            with self.assertRaisesRegex(ValueError, "only accepts legacy results"):
+                _gnn(root, "G7-A", {"experiment_id": experiment_id})
 
     def test_reject_duplicate_and_unapproved_g7c(self):
         selection = default_selection()

@@ -34,6 +34,10 @@ def _digest(path):
 
 
 def _verify_gnn_config(config, rep, experiment_id):
+    if config.split_protocol.protocol != 'legacy':
+        raise ValueError(
+            f'{experiment_id}: global representation comparison only accepts legacy GNN experiments'
+        )
     if config.g7_variant != rep:
         raise ValueError(f'{experiment_id}: config does not match {rep}')
     if get_experiment_id(config) != experiment_id and get_experiment_id(config, legacy=True) != experiment_id:
@@ -137,6 +141,16 @@ def _gnn(root, rep, spec):
     frame = pd.read_csv(path)
     if 'variant' not in frame or not (frame['variant'] == experiment_id).all():
         raise ValueError(f'{path}: missing or mismatched experiment identity')
+    if 'split_protocol' in frame:
+        protocols = frame['split_protocol']
+        if protocols.isna().any() or not protocols.eq('legacy').all():
+            raise ValueError(
+                f'{path}: notebook 10 only accepts legacy results; calibrated protocols are separate'
+            )
+    if any(column in frame and frame[column].notna().any() for column in (
+        'external_manifest_digest_sha256', 'internal_manifest_digest_sha256'
+    )):
+        raise ValueError(f'{path}: calibrated split metadata cannot enter the legacy comparison')
     frame = frame.assign(representation=rep, experiment_id=experiment_id)
     validated = _valid_metric_rows(frame, rep)
     missing_configs = sorted(set(validated['seed']) - set(verified))
