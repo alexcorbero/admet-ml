@@ -2,5 +2,6 @@
 /data/*
 !/data/conformers/
 !/data/conformers/**__pycache__/
+/audits
 *.py[cod]
 .vscode

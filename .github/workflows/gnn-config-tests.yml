@@ -2,9 +2,9 @@ name: GNN configuration tests
 
 on:
   push:
-    branches: [gnn-agentic, gnn-checks]
+    branches: [gnn-agentic, gnn-checks, gnn-inference]
   pull_request:
-    branches: [gnn-agentic, gnn-checks]
+    branches: [gnn-agentic, gnn-checks, gnn-inference]
 
 jobs:
   config-tests:
