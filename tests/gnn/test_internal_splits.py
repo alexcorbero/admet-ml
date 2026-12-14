@@ -107,6 +107,21 @@ class InternalSplitTests(unittest.TestCase):
         with self.assertRaises(SplitAuditError):
             validate_internal_manifest(invalid, self.external)
 
+        invalid = build_internal_splits(self.external)
+        invalid["splits"]["1"]["partitions"]["extra"] = []
+        invalid["manifest_digest_sha256"] = _manifest_digest(invalid)
+        with self.assertRaises(SplitAuditError):
+            validate_internal_manifest(invalid, self.external)
+
+        invalid = build_internal_splits(self.external)
+        train = invalid["splits"]["1"]["partitions"]["train"]
+        train.append(train[0])
+        invalid["splits"]["1"]["actual_rows"]["train"] += 1
+        invalid["splits"]["1"]["row_deviation"]["train"] += 1
+        invalid["manifest_digest_sha256"] = _manifest_digest(invalid)
+        with self.assertRaises(SplitAuditError):
+            validate_internal_manifest(invalid, self.external)
+
     def test_split_diversity_diagnostic_reports_unique_assignments(self):
         manifest = build_internal_splits(self.external)
         result = count_distinct_internal_splits(manifest, self.external)
@@ -114,6 +129,13 @@ class InternalSplitTests(unittest.TestCase):
                         for seed in range(1, 6)})
         self.assertEqual(result["distinct_split_count"], expected)
         self.assertEqual(result["seed_count"], 5)
+        from unittest.mock import patch
+        probe = copy.deepcopy(manifest)
+        first = probe["splits"]["1"]["partitions"]["validation"]
+        probe["splits"]["2"]["partitions"]["validation"] = list(reversed(first))
+        with patch("src.gnn.splits.validate_internal_manifest", return_value=True):
+            probed = count_distinct_internal_splits(probe, self.external)
+        self.assertEqual(probed["distinct_split_count"], expected - 1)
 
 
 if __name__ == "__main__":

@@ -279,8 +279,9 @@ def _validate_external_semantics(manifest, verify_digest=True):
         raise SplitAuditError(f"Official test overlaps train_val by identity: {overlap!r}")
     expected = {name: sorted(rid for rid, row in by_id.items() if row["partition"] == name)
                 for name in (*_PARTITIONS, "test")}
-    if any(not isinstance(partitions.get(name), list) or partitions[name] != expected[name]
-           for name in expected):
+    if set(partitions) != set(expected) or any(
+            not isinstance(partitions.get(name), list) or partitions[name] != expected[name]
+            for name in expected):
         raise SplitAuditError("External partition lists do not match row assignments.")
     if any(not expected[name] for name in expected):
         raise SplitAuditError("External manifest contains an empty partition.")
@@ -291,6 +292,27 @@ def _validate_external_semantics(manifest, verify_digest=True):
     audit = manifest.get("audit")
     if not isinstance(audit, Mapping):
         raise SplitAuditError("External audit metadata is missing.")
+    if "prior_test_use" not in audit or "prior_test_use_evidence" not in audit:
+        raise SplitAuditError("Missing prior test use metadata.")
+
+    prior_test_use = audit["prior_test_use"]
+    evidence = audit["prior_test_use_evidence"]
+
+    if prior_test_use not in ("unknown", "no_known_use", "incompatible"):
+        raise SplitAuditError("Invalid prior_test_use status.")
+
+    if evidence is not None and (
+        not isinstance(evidence, str) or not evidence.strip()
+    ):
+        raise SplitAuditError("evidence must be a non-empty string or None.")
+
+    if prior_test_use == "no_known_use" and evidence is None:
+        raise SplitAuditError("A no_known_use report requires evidence.")
+
+    if prior_test_use == "incompatible":
+        raise SplitAuditError(
+            "Prior test use is incompatible with independent evaluation."
+        )
     if audit.get("duplicate_train_val_identities") != duplicates(train_rows):
         raise SplitAuditError("train_val duplicate audit mismatch.")
     if audit.get("duplicate_test_identities") != duplicates(test_rows):
@@ -383,7 +405,18 @@ def validate_internal_manifest(manifest, external_manifest):
         raise SplitAuditError("Internal manifest is missing seed assignments.")
     for seed in _INTERNAL_SEEDS:
         split = splits[str(seed)]
-        parts = split.get("partitions", {})
+        if not isinstance(split, Mapping):
+            raise SplitAuditError(
+                f"Invalid split metadata for seed {seed}."
+            )
+
+        parts = split.get("partitions")
+
+        if not isinstance(parts, Mapping) or set(parts) != set(_INTERNAL_PARTITIONS):
+            raise SplitAuditError(
+                f"Unexpected or missing partitions for seed {seed}."
+            )
+
         train, validation = parts.get("train"), parts.get("validation")
         if not isinstance(train, list) or not isinstance(validation, list):
             raise SplitAuditError(f"Malformed partitions for seed {seed}.")
@@ -474,8 +507,12 @@ def intersect_internal_split_cache(manifest, seed, cache_row_ids, external_manif
 def count_distinct_internal_splits(manifest, external_manifest):
     """Report unique train/validation assignment signatures across seeds 1–5."""
     validate_internal_manifest(manifest, external_manifest)
-    signatures = {tuple(manifest["splits"][str(seed)]["partitions"]["validation"])
-                  for seed in _INTERNAL_SEEDS}
+    signatures = {
+        tuple(sorted(
+            manifest["splits"][str(seed)]["partitions"]["validation"]
+        ))
+        for seed in _INTERNAL_SEEDS
+    }
     return {"distinct_split_count": len(signatures), "seed_count": len(_INTERNAL_SEEDS),
             "seed_assignments": {str(seed): manifest["splits"][str(seed)]["partitions"]
                                  for seed in _INTERNAL_SEEDS}}

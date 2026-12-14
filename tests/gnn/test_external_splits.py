@@ -117,6 +117,11 @@ class ExternalSplitTests(unittest.TestCase):
         m = copy.deepcopy(manifest); m["rows"][0]["identity"] = "fake"; mutations.append(m)
         m = copy.deepcopy(manifest); m["audit"]["duplicate_train_val_identities"] = {}; mutations.append(m)
         m = copy.deepcopy(manifest); m["actual_rows"]["development"] += 1; mutations.append(m)
+        m = copy.deepcopy(manifest); m["partitions"]["unexpected"] = []; mutations.append(m)
+        m = copy.deepcopy(manifest); m["audit"]["prior_test_use"] = "no_known_use"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["audit"]["prior_test_use"] = "incompatible"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["audit"]["prior_test_use_evidence"] = "   "; mutations.append(m)
+        m = copy.deepcopy(manifest); m["audit"]["prior_test_use"] = "unknown"; m["audit"]["prior_test_use_evidence"] = "   "; mutations.append(m)
         for bad in mutations:
             bad["manifest_digest_sha256"] = _manifest_digest(bad)
             with self.subTest(change=bad):
