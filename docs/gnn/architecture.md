@@ -23,7 +23,11 @@ admet-ml/
 │   │   ├── density_features.py
 │   │   ├── graph_builder.py
 │   │   ├── normalizer.py
-│   │   └── dataset.py
+│   │   ├── dataset.py
+│   │   ├── splits.py              # fase 17, previsto
+│   │   ├── inference/             # fase 17, previsto
+│   │   ├── applicability/         # fase 18, previsto
+│   │   └── uncertainty/           # fase 19, previsto
 │   │
 │   └── models/
 │       └── gnn.py
@@ -33,7 +37,10 @@ admet-ml/
 │   ├── 07_gnn_graph_generation.ipynb
 │   ├── 08_gnn_training.ipynb
 │   ├── 09_gnn_evaluation.ipynb
-│   └── 10_representation_comparison.ipynb
+│   ├── 10_representation_comparison.ipynb
+│   ├── 11_gnn_inference.ipynb     # previsto
+│   ├── 12_gnn_applicability_domain.ipynb  # previsto
+│   └── 13_gnn_uncertainty.ipynb   # previsto
 │
 ├── tests/
 │   └── gnn/
@@ -172,7 +179,7 @@ validez no se transforman.
 
 Utilidades compartidas de generación, optimización, selección por conf_id real, conservación y validación de conformeros. La orquestación MMFF/UFF/fallback y la inspección legacy están centralizadas en este módulo. `validate_conformer_geometry` tiene una política más estricta y no debe sustituir la inspección legacy.
 
-T16.1: `prepare_3d_molecule` devuelve el conformero único y su metadata o un fallo estructurado; `inspect_legacy_geometry` comprueba la geometría histórica. La API no depende de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. La paridad con RDKit queda pendiente de ejecución.
+T16.1: `prepare_3d_molecule` devuelve el conformero único y su metadata o un fallo estructurado; `inspect_legacy_geometry` comprueba la geometría histórica. La API no depende de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. La paridad con RDKit ha superado CI; queda pendiente la aceptación del usuario.
 
 ### `atom_features.py`
 
@@ -244,7 +251,7 @@ build_graph(...)
 
 Responsabilidad: componer un `torch_geometric.data.Data` a partir del conformero preparado, sin generar geometrías ni ajustar scalers.
 
-T16.2 permite omitir `y` en `build_graph(mol, conf_id, config, ...)`: no crear el campo `y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado. La validación queda pendiente de revisión del usuario.
+T16.2 permite omitir `y` en `build_graph(mol, conf_id, config, ...)`: no crear el campo `y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado. Los tests de integración han superado CI; queda pendiente la aceptación del usuario.
 
 ### `normalizer.py`
 
@@ -365,7 +372,7 @@ Prepara y persiste conformeros de las particiones oficiales TDC, sin alterar sus
 - Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
 - Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-El notebook reutiliza la API química de `src/features/conformers.py`; la paridad de T16.1 queda pendiente de validación con RDKit.
+El notebook reutiliza la API química de `src/features/conformers.py`; la paridad de T16.1 ha superado CI; queda pendiente la aceptación del usuario.
 
 Salidas: `data/conformers/aqsoldb/conformers.pkl`, `manifest.json` y `excluded.csv`. Cada registro conserva `input_row_index`, `mol_id`, `smiles`, `y`, `split`, `seed`, `mol`, `conf_id`, método, campo de fuerza, energía, fallback, advertencias y contadores atómicos. La seed de conformeros es distinta de las seeds de entrenamiento. No construye grafos, normaliza ni entrena.
 
@@ -390,7 +397,7 @@ Cada grafo de AqSolDB conserva el `mol_id` original y el `row_id` único, copiad
 Debe:
 
 1. cargar grafos;
-2. recuperar split/seed de TDC sobre `train_val` original, asignar por SMILES como en XGBoost y seleccionar los `row_id` disponibles, preservando los IDs originales y excluidos;
+2. recuperar split/seed de TDC sobre `train_val` original en legacy, asignar por SMILES como en XGBoost y seleccionar los `row_id` disponibles, preservando los IDs originales y excluidos; en fase 17 consumir además el manifest congelado calibrated_80_10_10 (sección 9);
 3. ajustar normalizer con train;
 4. crear DataLoaders;
 5. instanciar modelo;
@@ -544,3 +551,68 @@ fuentes y experimentos; los no configurados o ausentes se señalan, sin
 sustituciones. Las métricas principales exigen las cuatro seeds 1–4. Las
 salidas se guardan bajo `data/results/comparison/global/` junto a un manifest
 con fuentes e identificadores. No se evalúan modelos ni se crean grafos.
+
+## 9. Arquitectura prevista de las fases 17–19
+
+Los siguientes contratos son diseño pendiente; no describen módulos ya implementados. Dependencias unidireccionales: splits -> config/metadata; inference -> config, conformers, graph_builder, normalizer, models; applicability -> metadata de train e inference para predicciones de tuning; uncertainty -> predicciones e indicadores AD. Los módulos de geometría, grafos y modelo no importan inference, applicability ni uncertainty. No dependencias circulares; schemas compartidos no importan notebooks. Los notebooks orquestan, no contienen la lógica central. Fase 20 queda fuera.
+
+### 9.1. Configuración y splits (T17.1–T17.5)
+
+`config.py`: configuración de protocolo explícita, default legacy; campos nuevos se omiten de serialización/hash históricos cuando legacy. Para calibrated_80_10_10, incorporar versión de protocolo, semilla externa, ratios, digest del manifest congelado y política de identidad en la identidad experimental (resolver manifest antes de calcular ID definitivo). Conservar formato y semántica graph_config_id; no migrar caché. Los IDs históricos prefijados y sin prefijo siguen localizables explícitamente.
+
+`splits.py`: API de creación, validación, guardado y carga de manifest externo e interno, auditoría de identidad y selección por row_id. Entradas: filas originales TDC con SMILES y split, configuración y seeds; no targets para asignar. Salidas: listas ordenadas de row_id originales de development/tuning/calibration/test y train/validation por seed, tabla de identidad/scaffold, tamaños, desviaciones, huellas y auditorías; listas used/excluded resultantes de intersectar caché se persisten por experimento/seed. Validar disjunción, unión, grupos, semillas, reproducibilidad, procedencia, integridad de digest; parar si falta una partición o hay contaminación. Smoke usa solo subconjunto de train/validation y artefactos temporales, nunca se presenta como calibrable. Test se audita por identidad sin abrir targets; registrar el uso previo conocido y cualquier limitación.
+
+08: parámetro SPLIT_PROTOCOL, legacy por defecto, nuevo protocolo con seeds 1–5; cargar manifest, no volver a asignar al excluir grafos. Ajustar normalizers y pesos con used_train y early stopping con used_validation. Guardar config, model.pt, normalizer.json, split_metadata.json y procedencia de conformeros; checkpoint y metadata lateral deben coincidir. Reentrenamientos reales A/B/C se ejecutarán con configuraciones históricas seleccionadas explícitamente por usuario, sin sobrescribir legacy.
+
+09: seleccionar protocolo/experimento/seeds explícitamente; reconstruir splits a partir de metadata persistida, no recalcularlos. Nuevo protocolo seeds 1–5; conservar selección explícita de seeds históricas, incluida seed 0 cuando corresponda. Evalúa train/validation, no ajusta ni evalúa test. 10: comparación histórica legacy (seeds 1–4), rechazar mezcla de protocolos y etiquetar procedencia. Evaluación del sistema calibrado corresponde a 13; no añadir sus métricas a la comparación legacy.
+
+### 9.2. Inference (T17.6–T17.11)
+
+- `inference/artifacts.py`: cargar experimento y seeds explícitas, validar checkpoint/config/normalizer/schema, identidad y procedencia de conformeros, comprobar huellas y metadatos. Reconstruir edge_dim y modelo desde esquema/artefactos; inicializar capas lazy de forma compatible con state_dict y exigir carga estricta. Cargar solo artefactos confiables, dispositivo configurable. No entrenar ni fit.
+- `inference/preprocessing.py`: parsear SMILES sin cambiar química, reusar prepare_3d_molecule y build_graph sin y; devolver grafo crudo, metadata y fallo estructurado. Conformero/feature schema idéntico para miembros compatibles; validar parámetros históricos.
+- `inference/schemas.py`: contratos tipados de referencia a artefactos, molécula preparada y resultado (input_id, input_smiles, canonical_smiles, status, experiment_id, seeds, per_seed_predictions, prediction_logS, metadata geométrica, warnings/errors). Fallo de artefactos global; fallo de molécula individual. No anticipar AD/UQ en esta fase.
+- `inference/predictor.py`: MolecularPredictor.from_experiment(experiment_id, seeds, device, ...), predict(smiles), predict_many(smiles, batch_size, ...), y vía interna para grafos crudos cacheados de evaluación. Un solo grafo por molécula, copia transformada por seed, eval/no_grad, batching homogéneo y orden estable. Media aritmética; no ensemble parcial. Igualdad single/batch dentro de tolerancia, persistencia de predicciones con row_id y metadatos, nunca usar y en forward.
+- `11_gnn_inference.ipynb`: consumir API, demostrar single/ensemble, entradas inválidas y batch; reproducir validation persistida, registrar tolerancia. Proveer predicciones de tuning para T18.6 con metadatos; calibration/test se reservan al flujo posterior.
+
+### 9.3. Applicability (T18.1–T18.7)
+
+- `applicability/schemas.py`: configuración versionada, contrato de proveedor AD y resultado tipado con método, score primario, indicadores por seed/agregados, vecinos/procedencia, categoría y disponibilidad; permitir futuro proveedor latente sin modificar predictor.
+- `applicability/reference.py`: resolver used_train_row_ids y SMILES de fuente original verificada por seed, deduplicar por identidad, asociar huellas de checkpoints/partición/filas y política fingerprint; construir/persistir/cargar referencia sin incorporar otras particiones.
+- `applicability/fingerprints.py`: Morgan binario y Tanimoto, búsqueda exacta top-k con desempate por identidad/row_id, k efectivo, invalidaciones explícitas; no nuevo entrenamiento.
+- `applicability/domain.py`: calcular score por seed y agregaciones, fit de umbrales con tuning y transform sin ajuste, método/umbrales según spec 15, clasificación unknown ante falta de soporte. Un artefacto por combinación exacta y configuración AD.
+- `12_gnn_applicability_domain.ipynb`: referencias, evaluación de tuning y persistencia de política; no usar test para selección. Los experimentos legacy sin tuning independiente solo ofrecen score continuo verificable.
+
+### 9.4. Uncertainty (T19.1–T19.9)
+
+- `uncertainty/schemas.py`: resultados tipados de desacuerdo, intervalos (nivel, método, límites, estado, n, supuestos), confianza (p0.5/p1.0, categoría, disponibilidad, procedencia).
+- `uncertainty/ensemble.py`: estadísticas de predicciones finitas, std muestral solo M>=2; no hacer fit.
+- `uncertainty/conformal.py`: score absoluto, cuantil de muestra finita, score normalizado y construcción de intervalos; no leer datos ni modelos directamente.
+- `uncertainty/calibration.py`: orquestación de tablas de predicción por partición, escala positiva ajustada con tuning, calibración separada standard/adaptive, persistencia y validación de artefactos. Freeze de escala antes de sus scores de calibration; calibración nunca selecciona metodología. Usar representante por identidad según spec; registrar n efectivo y todas las exclusiones.
+- `uncertainty/confidence.py`: estimador probabilístico de estratos de error, validación agrupada en tuning, categorías y serialización, transform sin fit. No usar cuantiles calibrados como features de entrenamiento. Si falla soporte, unknown.
+- `13_gnn_uncertainty.ipynb`: ajuste sobre tuning, calibración sobre calibration, congelación verificable antes de evaluación final; gráficos y métricas de spec 16. No modificar pesos, normalizers, umbrales ni calibradores tras observar test. Separar artefactos por método y población.
+
+### 9.5. Persistencia adicional
+
+Rutas canónicas previstas (conservar las existentes de sección 6):
+
+```text
+data/splits/aqsoldb/<split_id>/manifest.json
+data/splits/aqsoldb/<split_id>/assignments.csv
+data/models/gnn/<experiment_id>/<seed>/split_metadata.json
+data/models/gnn/<experiment_id>/<seed>/provenance.json
+data/models/gnn/<experiment_id>/applicability/<ad_id>/reference_seed_<seed>.*
+data/models/gnn/<experiment_id>/applicability/<ad_id>/<seed_set_id>/policy.json
+data/models/gnn/<experiment_id>/uncertainty/<seed_set_id>/<calibration_id>/manifest.json
+data/models/gnn/<experiment_id>/uncertainty/<seed_set_id>/<calibration_id>/standard.json
+data/models/gnn/<experiment_id>/uncertainty/<seed_set_id>/<calibration_id>/adaptive.json
+data/models/gnn/<experiment_id>/uncertainty/<seed_set_id>/<calibration_id>/confidence.*
+data/results/gnn/<experiment_id>/inference/<seed_set_id>/
+data/results/gnn/<experiment_id>/applicability/<ad_id>/<seed_set_id>/
+data/results/gnn/<experiment_id>/uncertainty/<seed_set_id>/<calibration_id>/
+```
+
+IDs versionados derivados de contenido/configuración canónica: split_id de datos y política de asignación, seed_set_id de seeds únicas ordenadas, ad_id de configuración y referencias, calibration_id de predictor exacto, configuración AD, escala/score y datos de ajuste/calibración. Vincular huellas de config/model.pt/normalizer.json, versión de esquema, RDKit, código/política conformeros, manifest y listas efectivas. Validar al cargar; no aceptar igualdad solo por nombre de carpeta. No sobrescribir si cambia contenido. Guardar resultados con status, cobertura, exclusiones, denominadores y procedencia. Nuevos artefactos de AD/UQ no modifican experiment_id ni graph_config_id.
+
+### 9.6. Verificaciones
+
+Tests unitarios, integración y CI con RDKit/Torch/PyG reales: invariantes de split y control de leakage/duplicados, hash legacy inalterado, roundtrip de manifests, smoke ambos protocolos, incompatibilidades de artefactos, paridad de predicción, batch/error, fingerprints y vecinos exactos, umbrales sin leakage, cuantiles finitos y casos pequeños, escalas positivas, intervalos anidados, probabilidad monotónica, unknown, persistencia y rechazo de combinaciones incompatibles. Tests sintéticos no sustituyen reentrenamiento real, revisión de cobertura y evidencia de evaluación independiente; registrar las comprobaciones del usuario con artefactos reales. No evaluar test durante CI/smoke.

@@ -36,7 +36,7 @@ La política histórica de comparabilidad con `03_feature_engineering.ipynb` est
 
 Todos los cálculos posteriores (pos, distancias, aristas, densidad y curvatura) utilizan la misma molécula con hidrógenos explícitos y el mismo `conf_id`. El target no interviene en la preparación química. El notebook conserva las particiones oficiales, el orden original y los metadatos de preparación.
 
-### 2.2. API compartida (T16.1, pendiente de validación RDKit)
+### 2.2. API compartida (T16.1, tests CI superados; revisión del usuario pendiente)
 
 La política está centralizada en `src/features/conformers.py` y se reutiliza desde el notebook; podrá utilizarse posteriormente en inferencia. La API química recibe una molécula RDKit y parámetros explícitos; devuelve la molécula con un único conformero, conf_id real y metadata de método, energía, fallback y advertencias, o un fallo explícito. No requiere target ni split. La política estricta de `validate_conformer_geometry` no sustituye a la inspección legacy. No modificar la política histórica ni regenerar caches como efecto del refactor.
 
@@ -279,7 +279,7 @@ de la geometría, como distancias, Gaussian RBF, densidad y curvatura.
 
 ### `prepare_conformers.ipynb`
 
-Prepara y persiste un conformero por registro según la sección 2, con manifest y exclusiones. No construye grafos, normaliza ni entrena. T16.1 centraliza la política química compartida sin alterar este flujo; queda pendiente la validación con RDKit.
+Prepara y persiste un conformero por registro según la sección 2, con manifest y exclusiones. No construye grafos, normaliza ni entrena. T16.1 centraliza la política química compartida sin alterar este flujo; la paridad con RDKit ha superado CI; queda pendiente la aceptación del usuario.
 
 ### `07_gnn_graph_generation.ipynb`
 
@@ -297,7 +297,7 @@ No normaliza ni entrena.
 Responsable de:
 
 - cargar grafos;
-- recuperar los scaffold splits TDC para las seeds oficiales 1–5, con partición y normalizador propios por seed;
+- recuperar los scaffold splits TDC para las seeds oficiales 1–5 en el protocolo legacy; T17.1–T17.4 añadirán el protocolo calibrated_80_10_10 de la sección 14, con partición y normalizador propios por seed;
 - ajustar el normalizer solo con train;
 - crear DataLoaders;
 - entrenar;
@@ -328,7 +328,7 @@ seeds 1–4, con selección explícita de experimentos y cobertura nativa. G1
 contiene el bloque conjunto G1+G2; no se trata G2 como experimento independiente.
 Registra procedencia y ausencias; las medias principales requieren las cuatro
 seeds. Las comparaciones nativas pueden usar distintas poblaciones y no
-prueban equivalencia de observaciones.
+prueban equivalencia de observaciones. En fase 17 se protegerá esta comparación histórica: no mezclar protocolos distintos ni usar experimentos calibrados como sustitutos de legacy.
 
 ## 8. Comparación con ML clásico
 
@@ -414,7 +414,7 @@ Train se utiliza para ajustar pesos y normalización.
 
 Validation se utiliza para early stopping y comparación de configuraciones.
 
-Test, cuando se incorpore a la evaluación final, no se usará para seleccionar hiperparámetros.
+Test no se usará para seleccionar hiperparámetros. Para el protocolo nuevo se aplicarán las restricciones de development, tuning y calibration de la sección 14.
 
 ## 11. Cache y persistencia
 
@@ -516,3 +516,74 @@ No se exige un umbral concreto de MAE para considerar correcto el software.
 - multi-task ADMET;
 - modelos generativos;
 - optimización extensa de hiperparámetros.
+
+## 14. Protocolo experimental e inferencia (Fase 17, pendiente)
+
+### 14.1. Particiones e identidad experimental
+
+Se conservan los experimentos G0–G7 históricos. El notebook 08 expone `SPLIT_PROTOCOL`, con dos valores:
+
+- `legacy` (default): conserva exactamente el algoritmo TDC, los IDs, serialización, artefactos y comportamiento históricos.
+- `calibrated_80_10_10`: nuevo protocolo versionado. Sobre las filas originales de `train_val` oficial, antes de intersectar con la caché, asigna aproximadamente 80% a development, 10% a tuning y 10% a calibration mediante agrupación por scaffold y semilla externa fija 42. Las seeds de entrenamiento son 1–5. Test oficial nunca se reparte ni participa en el desarrollo.
+
+La identidad molecular de control será SMILES canónico isomérico RDKit (sin H explícitos añadidos por preparación 3D), preservando estereoquímica, cargas, fragmentos y el SMILES original. No neutralizar, eliminar sales ni cambiar la entrada química. Agrupar por scaffold Bemis–Murcko canónico sin quiralidad; para scaffold vacío usar identidad molecular como grupo, no agrupar todos los acíclicos juntos. Los duplicados de identidad pertenecen al mismo grupo y nunca se separan. Registrar versión RDKit, algoritmo, criterios de desempate, seed, digest de datos originales y tamaños objetivo/reales. Asignación por tamaño de grupo, con desempates reproducibles por seed y minimización determinista de la desviación respecto a los tamaños objetivo (por número de filas); no usar y. No dividir grupos para forzar porcentajes. Informar desviaciones y detener si una partición queda vacía o la política no es realizable. Congelar el manifest; no probar seeds en función de métricas.
+
+Auditar solapamientos por identidad entre test oficial y train_val y documentar evidencia de que test no se ha usado previamente en selección/ajuste. Si aparecen solapamientos, identidades no resolubles o uso previo incompatible, bloquear la afirmación de evaluación independiente y elevar la incidencia para decisión explícita, sin modificar silenciosamente test ni datos históricos. No leer targets de test para crear particiones.
+
+Dentro de development, para cada seed 1–5, reproducir la política de scaffold grouping del split interno con proporción objetivo train/validation 7:1 (87.5%/12.5% de development; política versionada, no llamar al splitter TDC sobre todo train_val). Conservar las filas originales, asignaciones disjuntas, cobertura y exclusiones; intersectar después con los grafos existentes, sin reasignar faltantes. Tuning y calibration son comunes a las cinco seeds y a G7-A/B/C. Comparar sobre poblaciones nativas y sobre intersección común, informar cobertura. Fijar todas las asignaciones antes del entrenamiento.
+
+| Partición | Uso permitido |
+| --- | --- |
+| Train por seed | Pesos, normalizer, referencias AD; nunca targets como features. |
+| Validation por seed | Early stopping y selección de checkpoint/configuración. |
+| Tuning común | Umbrales AD, escala adaptativa y confianza; predicciones con pesos y normalizers congelados. |
+| Calibration común | Cuantiles conformales de métodos y combinaciones ya fijados; no elegir métodos, umbrales, pesos ni hiperparámetros. |
+| Test oficial | Evaluación final una vez congelado el sistema; no seleccionar ni reajustar nada. |
+
+Reentrenar G7-A, G7-B y la mejor G7-C (DG `("rho","K")`, fuentes de curvatura CHNO, Lorentz `((2.0,1.3),)`, outlier `none`) con las configuraciones históricas explícitamente seleccionadas y guardadas, sin asumir defaults; registrar los IDs fuente. La elección de G7-B y restantes hiperparámetros se recupera de los experimentos históricos aprobados, no de test. Las nuevas ejecuciones llevan identidad experimental distinta, incluyendo protocolo versionado y digest del manifest de particiones; no alteran `graph_config_id` ni sobrescriben resultados legacy. La configuración legacy ausente en artefactos anteriores se interpreta como legacy, sin reescribir hashes.
+
+### 14.2. Inferencia reutilizable
+
+Soportar experimentos G7-A/B/C y formatos históricos solo si configuración, esquema, modelo, normalizer y política de conformeros se pueden reconstruir inequívocamente. No inferir parámetros faltantes a partir de defaults actuales. Asociar explícitamente política de conformeros y manifest/versiones a los nuevos artefactos; admitir legacy mediante procedencia verificada. Si faltan metadatos de train, permitir predicción puntual cuando el modelo sea reconstruible, pero no AD ni calibración no verificables. Validar IDs, seeds, dimensiones, esquema crudo y proyectado, compatibilidad de normalizer, pesos y procedencia. No cargar artefactos no confiables.
+
+Entrada SMILES individual o colección ordenada, con identificador opcional; validar mediante RDKit, conservar entrada original para preparar geometría y canonicalizar solo para identidad/reporting. Reusar T16.1 y T16.2 sin cambiar química ni fabricar targets. Compartir conformero y grafo crudo entre seeds compatibles. Aplicar a copias del grafo el normalizer entrenado de cada seed, en eval y sin gradientes, sin fit ni mutación del grafo crudo. CPU/CUDA configurable, carga única y batching. Predicción logS de cada seed y media aritmética para ensemble; single model o subconjunto explícito de seeds únicas. Fallo de carga/incompatibilidad de un miembro invalida la combinación solicitada: no reducir el ensemble. Fallos moleculares se registran por entrada, con etapa, motivo, advertencias y orden conservado; no descartar silenciosamente. Comparar predicciones single/batch y reproducir predicciones históricas de validation sobre los grafos conservados dentro de tolerancia declarada; no confundir paridad de checkpoint con regeneración geométrica.
+
+Notebook 11 consume la API reutilizable. Las particiones tuning/calibration/test pueden predecirse mediante la misma API sobre grafos crudos existentes, con row_id y targets separados de las entradas al modelo. El test no se abre para ajuste ni selección.
+
+## 15. Chemical applicability domain (Fase 18, pendiente)
+
+Contrato extensible a AD latente (no implementarlo en esta fase). Método inicial: fingerprint Morgan binario, radio 2, 2048 bits, Tanimoto, k=5 configurable; fijar y persistir opción de quiralidad (usar quiralidad explícita inicialmente), versión RDKit y esquema de fingerprint. Usar molécula derivada del SMILES original sin H añadidos para conformeros. Referencia por seed: únicamente used_train_row_ids realmente utilizados por el checkpoint, deduplicados por identidad molecular, con procedencia de todas las filas; nunca union de train de otras seeds ni validation/tuning/calibration/test. Verificar identidad y digest de referencia, no sustituir por todo train_val. Rechazar artefactos incompatibles.
+
+Por seed, retornar similitud máxima, media de los min(k,n_referencia) vecinos más próximos y sus identificadores/similitudes; desempate determinista, informar k efectivo. Sin referencia válida devolver AD no disponible, no cero. Para ensemble, conservar scores individuales, media/mínimo/máximo entre seeds; indicador principal A(x) = media de las medias kNN por seed (cada seed pesa igual). No calcular sobre menos seeds silenciosamente.
+
+Clasificación in_domain / borderline / out_of_domain mediante dos umbrales ordenados del indicador principal, ajustados solo con tuning y asociados a la combinación exacta de modelos y referencia. Procedimiento inicial: candidatos en cuantiles de A de tuning (deciles interiores), con >=30 identidades independientes por categoría como mínimo provisional; seleccionar par con tasas de error coherentes (MAE no decreciente al bajar similitud) y mayor balanced accuracy respecto a estratos de error absoluto <=0.5, (0.5,1.0], >1.0 logS, con desempate determinista documentado. Reportar distribución, errores y tamaño por categoría, cobertura y sensibilidad; si no existen umbrales válidos o datos suficientes, devolver unknown con indicadores continuos. No presentar umbrales como universales ni garantía de error individual. Congelar método antes de calibration/test.
+
+Notebook 12 construye y verifica referencias y analiza tuning, sin usar test para fijar umbrales. Para experimentos legacy sin tuning independiente verificable se permiten indicadores continuos, no categorías ajustadas sobre validation histórica como si fueran independientes.
+
+## 16. Predictive uncertainty and confidence (Fase 19, pendiente)
+
+### 16.1. Dispersión y calibración
+
+Retornar predicciones por seed, media, desviación estándar muestral (denominador M-1), mínimo y máximo. Para M=1, std=null; no interpretar dispersión como desviación de error total, probabilidad de acierto ni intervalo calibrado.
+
+Para cada combinación exacta (cinco singles y ensemble completo como mínimo; subconjuntos solo con calibración explícita), generar predicciones en tuning y calibration con predictor congelado. Conservar row_id, identidad, cobertura, exclusiones y hashes. No utilizar targets en el grafo ni reajustar normalizers. Para evitar multiplicar evidencia de duplicados, usar una observación representativa por identidad (menor row_id válido, regla independiente de y) para ajuste de AD/confianza/escala, calibración y evaluación primaria por molécula; conservar todas las filas para métricas secundarias y trazabilidad. No elegir representante por error, ni descartar exclusiones sin informar cobertura.
+
+Standard split conformal: scores r_i=abs(y_i-yhat_i), q es el estadístico de orden ceil((n+1)*(1-alpha)) de los n scores de calibration, ordenados ascendentemente (índice 1-based). Intervalo [yhat-q,yhat+q]. Si el orden excede n no existe cuantil finito: marcar intervalo no disponible/insuficiencia, nunca recortar artificialmente q. Niveles nominales 80%, 90%, 95%, default 90%; validar nivel, finitud, n y monotonicidad de intervalos. 
+
+Adaptive split conformal: función g(x)>0 de dificultad, ajustada solo en tuning, congelada antes de usar sus scores de calibration. Baseline inicial: regresión regularizada de log(abs(error)+epsilon) con A(x) y, para ensemble, std (single usa A sin std); escala exponencial con suelo epsilon positivo en logS, parámetros y preprocesamiento ajustados en tuning, selección de regularización/validación agrupada solo en tuning. Fijar epsilon y procedimiento antes de calibration; si no hay datos suficientes o valores finitos, método no disponible sin invalidar standard. Scores r_i=abs(y_i-yhat_i)/g(x_i); mismo estadístico de orden, intervalo [yhat-q*g(x),yhat+q*g(x)]. No usar calibration para elegir escala, umbrales, método o hiperparámetros; reportar ambos métodos por separado y congelar antes de test.
+
+La cobertura conformal es marginal bajo intercambiabilidad de unidades de calibración y futuras observaciones y predictor/score fijados independientemente de calibration. El scaffold split, dependencia intra-scaffold y desplazamiento químico pueden vulnerar el supuesto; no garantizar cobertura condicional, individual, OOD ni de test. Reportar cobertura empírica y anchura por dominio y subgrupos con n e incertidumbre muestral, además de cobertura de procesamiento. No vender std ni el nivel nominal como confianza individual.
+
+### 16.2. Confianza
+
+Reportar indicadores AD, dispersión, intervalos y estimaciones de P(abs(error)<=0.5) y P(abs(error)<=1.0) en logS. Ajustar estimador solo con tuning, independiente de calibration, con features disponibles en inferencia (A, std si M>1). Baseline: modelo probabilístico regularizado de tres estratos de error (<=0.5, (0.5,1.0], >1.0); las probabilidades acumuladas garantizan p0.5<=p1.0. Preprocesamiento/selección/validación agrupada solo en tuning; exigir soporte suficiente de clases, comprobar calibración probabilística en predicciones fuera de fold y registrar fiabilidad. Si no es posible estimar de forma defendible, devolver null/unknown. La anchura conformal se informa por separado y no se usa como feature del estimador ajustado antes de calibration.
+
+Categorías iniciales basadas en p0.5: high >=0.8, medium >=0.5 y <0.8, low <0.5; unknown si no hay estimador válido o falta alguna entrada requerida. Son umbrales operativos iniciales, no garantías; justificar o ajustar solo con tuning, congelar y persistir antes de test. Evaluar ambas tolerancias, calibración probabilística (Brier y reliability), riesgo-cobertura y error por categoría. No inventar porcentajes ni categorías cuando falte calibración/soporte.
+
+### 16.3. Evaluación y persistencia
+
+Calibradores, referencias y políticas se vinculan a experiment_id, conjunto exacto ordenado de seeds, pesos, normalizers, manifest/splits efectivos, configuración AD/score y procedencia/versiones de datos. Validar huellas de contenido y compatibilidad en carga; no usar calibrador de otro ensemble o checkpoint. Artefactos históricos sin evidencia de calibración devuelven no disponible. Incluir n, exclusiones, nivel nominal, cuantil, política de duplicados, escala y versión. No sobrescribir artefactos históricos.
+
+Notebook 13 compara G7-A/B/C con sistema congelado sobre test oficial: MAE/RMSE/R², cobertura de procesamiento, cobertura empírica de intervalos, anchuras, asociación error-similitud/desacuerdo (Spearman), error y cobertura por AD/confianza, Brier/reliability y risk-coverage; poblaciones nativas e intersección común. Registrar denominadores, exclusiones, configuración y procedencia. No ajustar a partir de test. Si falla la auditoría de independencia de test, informar y bloquear afirmaciones de evaluación independiente. Las conclusiones son empíricas, no garantía de cobertura futura.
+
+La interfaz integrada de la fase 20 y el AD latente quedan fuera del alcance de las fases 17–19. No se modifica la arquitectura de la GNN ni la política de conformeros.

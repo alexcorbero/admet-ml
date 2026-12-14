@@ -164,8 +164,50 @@ Las verificaciones de ejecución T10.12–T10.15 quedan a cargo del usuario en s
 
 ## Fase 16. Preparación de componentes para inferencia
 
-- [ ] **T16.1** Centralizar en `src/features/conformers.py` la política histórica de `prepare_conformers.ipynb` descrita en spec y architecture (ETKDGv3, MMFF/UFF, fallback, inspección legacy y conformero único), sin modificar geometrías, cobertura, metadata, parámetros ni artefactos históricos. Adaptar el notebook a la API compartida, independiente del target y split. Verificar paridad, selección por conf_id real, fallbacks, advertencias, errores y persistencia. Implementada; pendiente de ejecutar la paridad y los tests con RDKit.
-- [ ] **T16.2** Extender `build_graph()` y los constructores de datasets para construir grafos crudos sin target experimental. Omitir `Data.y` cuando no hay target; modo explícito `target_key=None` en los constructores de datasets, conservando el target obligatorio por defecto en el flujo supervisado. Validar targets presentes; mantener features, esquema, IDs y cache experimental. Verificar paridad con grafos etiquetados, validación, batching, normalización e integración sin targets ficticios. Implementación pendiente de revisión y validación del usuario.
+- [ ] **T16.1** Centralizar en `src/features/conformers.py` la política histórica de `prepare_conformers.ipynb` descrita en spec y architecture (ETKDGv3, MMFF/UFF, fallback, inspección legacy y conformero único), sin modificar geometrías, cobertura, metadata, parámetros ni artefactos históricos. Adaptar el notebook a la API compartida, independiente del target y split. Verificar paridad, selección por conf_id real, fallbacks, advertencias, errores y persistencia. Implementada; paridad con RDKit y tests superados en CI del commit 0973b7c2 (run 49105396704); pendiente de aceptación del usuario.
+- [ ] **T16.2** Extender `build_graph()` y los constructores de datasets para construir grafos crudos sin target experimental. Omitir `Data.y` cuando no hay target; modo explícito `target_key=None` en los constructores de datasets, conservando el target obligatorio por defecto en el flujo supervisado. Validar targets presentes; mantener features, esquema, IDs y cache experimental. Verificar paridad con grafos etiquetados, validación, batching, normalización e integración sin targets ficticios. Implementada; tests de integración y regresión superados en CI del commit 0973b7c2 (run 49105396704); pendiente de aceptación del usuario.
+
+## Fase 17. Protocolo experimental e inference workflow
+
+Prerrequisito: cerrar T16.1/T16.2 tras aceptación. Contratos en spec 14 y architecture 9.1–9.2. Todas las tareas siguientes están pendientes; no adelantar tareas posteriores.
+
+- [ ] **T17.1** Añadir configuración versionada de split protocol e identidad experimental: legacy default y hash/serialización histórica intactos, calibrated_80_10_10 con seed 42, ratios y digest de manifest; validar config y roundtrip, probar IDs legacy y nuevo, graph_config_id inalterado. No generar splits todavía.
+- [ ] **T17.2** Implementar split externo reproducible por scaffold/identidad sobre train_val original, 80/10/10, auditar duplicados y solapamiento con test por identidad, registrar tamaños/algoritmo/versión y manifest; verificar disjunción, cobertura, casos acíclicos, determinismo, ausencia de target y fallo explícito ante contaminación. No acceder a etiquetas de test.
+- [ ] **T17.3** Implementar splits internos 7:1 por seed 1–5 dentro de development, guardar/cargar manifest congelado e intersectar row_id con caché preservando originales/exclusiones; probar grupos, no solapamiento, digest, reproducibilidad, cobertura y rechazo de manifests inválidos.
+- [ ] **T17.4** Integrar ambos protocolos en notebook 08 (legacy por defecto), persistir config/checkpoints/normalizers/splits/procedencia y proteger smoke. Probar ambos modos, selección de filas y ausencia de fuga; planificar y ejecutar en entorno usuario el reentrenamiento G7-A/B y mejor G7-C con seeds 1–5, configuraciones fuente explícitas, sin alterar artefactos legacy.
+- [ ] **T17.5** Adaptar notebook 09 para recuperar splits persistidos, distinguir protocolo y seeds; proteger 10 contra mezclas y conservar comparación legacy 1–4. Verificar esquema/procedencia, smoke y compatibilidad con resultados históricos. No evaluar test.
+- [ ] **T17.6** Implementar inference/artifacts.py y contratos de artefactos: localizar IDs históricos y actuales, cargar/validar config, modelo, normalizer, schema, pesos y procedencia conformeros, huellas y dispositivo; rechazar incompatibilidades o miembros ausentes. Probar roundtrip y casos inválidos.
+- [ ] **T17.7** Implementar inference/preprocessing.py y schema molecular; validar SMILES, conservar original, reutilizar T16.1/T16.2, devolver grafo crudo sin y y metadata/fallo; probar inválidos, warnings, paridad de geometría/features y ausencia de targets ficticios.
+- [ ] **T17.8** Implementar predictor single model y schema de predicción; normalizer guardado, eval/no_grad, carga estricta, CPU/CUDA configurable, predicción logS; probar paridad con validation y no mutación/fit.
+- [ ] **T17.9** Añadir ensemble de seeds explícitas, mismo grafo crudo, transformaciones por seed, media aritmética y predicciones individuales; validar compatibilidad, prohibir reducción silenciosa del ensemble, probar single/ensemble y orden.
+- [ ] **T17.10** Añadir predict_many y vía de predicción de grafos crudos cacheados; batching, orden/IDs, fallos individuales, cobertura; probar equivalencia single/batch, tamaños y ausencia de contaminación de caché.
+- [ ] **T17.11** Crear notebook 11 como consumidor, reproducir predicciones históricas de validation y generar predicciones de tuning con metadata para AD, ejecutar tests de integración, smoke y kernel limpio. Registrar límites de artefactos históricos; no calibrar ni evaluar test.
+
+## Fase 18. Chemical applicability domain
+
+Prerrequisito: fase 17. Contratos en spec 15 y architecture 9.3. AD latente fuera de alcance.
+
+- [ ] **T18.1** Definir configuración versionada, proveedor AD extensible y schemas de resultado/estado; defaults Morgan radio 2, 2048 bits, k=5 y quiralidad; validar configuración y roundtrip. No implementar AD latente.
+- [ ] **T18.2** Recuperar referencia por seed desde used_train_row_ids y SMILES originales verificados; deduplicar identidad con trazabilidad; verificar huellas, excluir cualquier fila ajena a train y rechazar referencia no verificable.
+- [ ] **T18.3** Generar y persistir fingerprints Morgan binarios de referencia y metadata; probar determinismo, dimensiones, quiralidad, compatibilidad y roundtrip, errores de SMILES.
+- [ ] **T18.4** Implementar similitud Tanimoto y top-k exacto determinista por seed, similitud máxima/media, vecinos e IDs, k efectivo; probar identidades, empates, referencia pequeña/vacía y datos inválidos.
+- [ ] **T18.5** Agregar scores del ensemble (media/mínimo/máximo), media de medias kNN como principal, conservar resultados por seed; soportar single y evitar agregación parcial no declarada. Verificar identidades de artefactos y resultados.
+- [ ] **T18.6** Ajustar y persistir umbrales de AD solo con tuning independiente y predicciones congeladas; aplicar categorías in_domain/borderline/out_of_domain/unknown con soporte y procedimiento de spec; probar separación, casos insuficientes, roundtrip y no fit en transform.
+- [ ] **T18.7** Crear notebook 12, generar referencias y análisis de tuning, validar cobertura, relación score-error, tamaños y sensibilidad; pruebas de integración y kernel limpio. No usar test ni calibrar sobre validation legacy.
+
+## Fase 19. Predictive uncertainty and confidence
+
+Prerrequisito: fases 17/18 y reentrenamientos reales para resultados calibrados; los tests sintéticos no requieren artefactos reales. Contratos en spec 16 y architecture 9.4–9.6.
+
+- [ ] **T19.1** Implementar estadísticas de ensemble (media, std muestral, mínimo/máximo, valores por seed); std=null para single; validar finitud y coincidencia de seeds, no interpretar std como intervalo.
+- [ ] **T19.2** Construir tablas reproducibles de predicciones tuning/calibration por combinación exacta, con targets separados del modelo, representantes por identidad, cobertura y procedencia; verificar independencia y congelación, no usar calibration para ajuste de métodos. No acceder a test.
+- [ ] **T19.3** Implementar standard split conformal (scores absolutos, cuantiles de orden finito, niveles 80/90/95%, default 90%, estado no disponible si insuficiente). Verificar cuantiles, casos pequeños, nesting y separación de calibration.
+- [ ] **T19.4** Implementar y validar escala positiva adaptativa ajustada exclusivamente con tuning (AD, std cuando disponible); registrar preprocesamiento/hiperparámetros, validación agrupada y freeze antes de scores de calibration; probar soporte, finitud, fallback no disponible. No usar calibration para elegir escala.
+- [ ] **T19.5** Implementar adaptive split conformal con escala congelada y scores normalizados en calibration; comprobar fórmula, intervalos anidados, escala positiva y no ajuste. Mantener standard como baseline.
+- [ ] **T19.6** Persistir/cargar calibradores standard/adaptive con procedencia, hashes, niveles, n, exclusiones y combinación exacta de checkpoints; cinco singles y ensemble completo, subconjuntos solo explícitos; validar roundtrip y rechazo de incompatibilidades, no sobrescribir históricos.
+- [ ] **T19.7** Ajustar estimación cuantitativa de confianza p0.5/p1.0 solo con tuning según spec, validar agrupadamente, probabilidades coherentes, soporte y fiabilidad; persistir modelo/metadata y devolver null si no defendible.
+- [ ] **T19.8** Implementar categorías high/medium/low/unknown, política versionada fijada con tuning, persistencia y resultados con indicadores AD/dispersion/intervalos por separado; probar límites, ausencia de entradas y no ajuste en inferencia.
+- [ ] **T19.9** Crear notebook 13, congelar sistema completo y auditar independencia antes de evaluar test oficial. Comparar A/B/C mediante métricas de spec 16, cobertura/anchura y fiabilidad, nativo e intersección común; ejecutar smoke sin test real y evaluación final en entorno usuario con artefactos reales, guardar procedencia y limitaciones. No seleccionar métodos ni reajustar tras test.
 
 ## Cierre de tarea
 

@@ -1,6 +1,6 @@
 ---
 nombre: reglesIA.md
-version: "1.2"
+version: "1.3"
 descripcion: Reglas de programación agéntica para G7
 ---
 
@@ -47,7 +47,7 @@ No ampliar el alcance para refactorizar código no relacionado.
 Los agentes no deben:
 
 - modificar G0–G6 sin necesidad documentada;
-- cambiar scaffold splits;
+- cambiar scaffold splits históricos; el nuevo protocolo calibrado solo se implementa en T17.1–T17.5 conforme a spec 14;
 - cambiar política de H sin actualizar documentación y cache;
 - introducir descriptores globales como node features;
 - implementar el Transformer futuro;
@@ -72,7 +72,7 @@ Validation puede utilizarse para:
 - selección de checkpoint;
 - comparación de configuraciones.
 
-Test queda reservado para evaluación final futura.
+Test queda reservado para evaluación final. En el nuevo protocolo, development contiene train/validation por seed, tuning y calibration son comunes e independientes del ajuste de pesos y normalizers. Tuning ajusta AD, escala adaptativa y confianza; calibration solo cuantiles de métodos congelados. No reutilizar validation legacy como calibración independiente.
 
 El target no participa en la construcción de `x`, `edge_attr`, `pos` ni del normalizer.
 
@@ -105,7 +105,7 @@ El notebook vigente es `prepare_conformers.ipynb`. Preservar la política histó
 - Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
 - Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-Conservar los registros y splits oficiales, `input_row_index` y metadata; no seleccionar conformeros mediante el target. No sustituir la inspección legacy por `validate_conformer_geometry` estricta. T16.1 centralizará esta política en `src/features/conformers.py`, sin alterar resultados ni cobertura. No duplicar la lógica química en futuros notebooks de inferencia.
+Conservar los registros y splits oficiales, `input_row_index` y metadata; no seleccionar conformeros mediante el target. No sustituir la inspección legacy por `validate_conformer_geometry` estricta. T16.1 ha centralizado esta política en `src/features/conformers.py`, sin alterar resultados ni cobertura. No duplicar la lógica química en futuros notebooks de inferencia.
 
 ## 6. Modelo
 
@@ -184,7 +184,7 @@ No:
 
 Si el artefacto de conformers no existe o es incompatible, debe detenerse explícitamente.
 
-### Grafos sin target (T16.2, pendiente)
+### Grafos sin target (T16.2, implementada; aceptación pendiente)
 
 No inventar targets para inferencia (ni cero ni NaN). El grafo sin target no contiene `Data.y`. Los constructores de datasets exigen target por defecto y solo admiten su ausencia en modo explícito `target_key=None`. Validar targets presentes y preservar features, IDs, cache supervisado y comportamiento previo. No mezclar grafos sin target con el cache experimental de AqSolDB.
 
@@ -192,7 +192,7 @@ No inventar targets para inferencia (ni cero ni NaN). El grafo sin target no con
 
 `08_gnn_training.ipynb` debe:
 
-- utilizar las seeds oficiales 1–5, con scaffold split y normalizador propios por seed;
+- utilizar las seeds oficiales 1–5, con scaffold split y normalizador propios por seed; preservar legacy y añadir calibrated_80_10_10 solo en fase 17;
 - ajustar normalizer solo con train;
 - crear DataLoaders;
 - usar correctamente `train()`/`eval()`;
@@ -308,7 +308,7 @@ No se debe concluir superioridad a partir de splits distintos o poblaciones dist
 - commits con ID de tarea;
 - no hacer merge a `main` sin aprobación;
 - no mezclar tareas sin necesidad;
-- mantener 07 = grafos, 08 = training, 09 = evaluación, 10 = comparación global.
+- mantener 07 = grafos, 08 = training, 09 = evaluación, 10 = comparación global legacy; 11 = inference, 12 = AD, 13 = UQ/confianza en fases 17–19.
 
 ## 14. Cambios de diseño
 
@@ -332,3 +332,14 @@ Una tarea solo se considera terminada si:
 - documentación y código siguen alineados.
 
 Una mejora de métrica no compensa una implementación metodológicamente incorrecta.
+
+## 16. Reglas de las fases 17–19 (diseño aprobado, implementación pendiente)
+
+- Preservar `legacy` como default, incluidos splits, hashes y artefactos. El protocolo nuevo es 80/10/10 sobre train_val original, seed 42, agrupación por scaffold/identidad, seeds internas 1–5. Fijar manifest antes de entrenar; no reasignar exclusiones. No mezclar protocolos en 10. Registrar discrepancias de tamaños y auditoría de solapamiento/uso previo de test; bloquear evaluación independiente si no verificable.
+- No usar etiquetas para asignar splits ni targets de test en ajuste. Train solo para pesos/normalizer/referencias AD; validation para checkpoint/configuración; tuning solo para umbrales AD, escala y confianza; calibration exclusivamente para cuantiles de predictor y score congelados; test solo evaluación final. No calibrar ensemble con validaciones solapadas.
+- No usar defaults actuales para reconstruir artefactos históricos ambiguos. Verificar huellas, esquemas, geometría y normalizers por seed. No cargar artefactos no confiables, hacer fit, modificar pesos, inventar y ni descartar miembros de ensemble. Conservar orden de batch, errores individuales y cobertura.
+- AD únicamente con used_train_row_ids de cada modelo; deduplicar con procedencia y usar el mismo contrato de identidad/fingerprint. No usar datos de otras particiones como referencia. Categorías ajustadas con tuning, unknown si insuficiente; AD latente fuera de alcance.
+- Conformal: cuantil corregido ceil((n+1)*(1-alpha)), no interpolar ni truncar para fabricar intervalo finito, no usar calibration para seleccionar método o escala. Registrar n efectivo, duplicados, supuestos y cobertura empírica; no presentar cobertura marginal como garantía individual/OOD. Calibrador de combinación exacta de seeds/checkpoints/normalizers/splits; sin coincidencia, no disponible.
+- Confianza solo con tuning, probabilidades coherentes y soporte verificable; no convertir AD/std en porcentaje arbitrario. No usar resultados de test para ajustar umbrales, escoger método o recalibrar. Reportar unknown y limitaciones, no ocultar fallos.
+- Mantener módulos reutilizables; notebooks solo consumidores. No implementar fase 20, AD latente, nueva política de conformeros ni nueva arquitectura GNN durante estas fases.
+- Tests con datos sintéticos y CI no sustituyen verificaciones con datos/artefactos reales cuando el contrato las exige. No marcar tareas como completadas sin aceptación, evidencia de ejecución y resumen de limitaciones. Los cambios de diseño deben actualizar primero spec/architecture y tasks, sin alterar alcance posterior por conveniencia.
