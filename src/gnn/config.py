@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -536,6 +537,48 @@ class NormalizationConfig:
 
 
 @dataclass(frozen=True)
+class SplitProtocolConfig:
+    """Versioned experimental split policy, independent of graph construction.
+
+    A calibrated experiment requires the SHA-256 digest of its frozen split
+    manifest. This class describes the policy; it does not create the manifest.
+    """
+
+    protocol: str = "legacy"
+    version: int = 1
+    external_seed: int = 42
+    ratios: tuple[float, float, float] = (0.8, 0.1, 0.1)
+    internal_ratios: tuple[float, float] = (0.875, 0.125)
+    identity_policy: str = "rdkit_canonical_isomeric_smiles_v1"
+    manifest_digest: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.protocol not in ("legacy", "calibrated_80_10_10"):
+            raise ValueError("unsupported split protocol.")
+        if type(self.version) is not int or self.version != 1:
+            raise ValueError("split protocol version must be 1.")
+        if type(self.external_seed) is not int or self.external_seed != 42:
+            raise ValueError("external split seed must be 42.")
+        for name, expected in (("ratios", (0.8, 0.1, 0.1)),
+                               ("internal_ratios", (0.875, 0.125))):
+            value = getattr(self, name)
+            if (not isinstance(value, (tuple, list)) or len(value) != len(expected)
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                           or not math.isfinite(v) for v in value)
+                    or tuple(value) != expected):
+                raise ValueError(f"{name} must match the approved protocol ratios.")
+            object.__setattr__(self, name, expected)
+        if self.identity_policy != "rdkit_canonical_isomeric_smiles_v1":
+            raise ValueError("unsupported molecular identity policy.")
+        digest = self.manifest_digest
+        if self.protocol == "legacy":
+            if digest is not None:
+                raise ValueError("legacy must not specify a manifest digest.")
+        elif not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ValueError("calibrated protocol requires a lowercase SHA-256 manifest digest.")
+
+
+@dataclass(frozen=True)
 class GNNConfig:
     """Complete, validated composition of the four G7 configuration objects.
 
@@ -548,6 +591,7 @@ class GNNConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
     normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
+    split_protocol: SplitProtocolConfig = field(default_factory=SplitProtocolConfig)
 
     def __post_init__(self) -> None:
         expected_types = (
@@ -556,6 +600,7 @@ class GNNConfig:
             ("model", ModelConfig),
             ("training", TrainingConfig),
             ("normalization", NormalizationConfig),
+            ("split_protocol", SplitProtocolConfig),
         )
         for field_name, expected_type in expected_types:
             if not isinstance(getattr(self, field_name), expected_type):
@@ -585,6 +630,8 @@ class GNNConfig:
     def to_dict(self) -> dict[str, Any]:
         """Return the complete configuration using JSON-native containers."""
         result = _json_compatible(asdict(self))
+        if self.split_protocol.protocol == "legacy":
+            del result["split_protocol"]
         # Historical serialization is part of the old experiment digest.
         # T14.1 filtered runs also lack curvature_feature_set in their saved
         # configuration. Omit the default to preserve *their* IDs as well.
@@ -627,9 +674,14 @@ class GNNConfig:
             "model": ModelConfig,
             "training": TrainingConfig,
             "normalization": NormalizationConfig,
+            "split_protocol": SplitProtocolConfig,
         }
         supplied_sections = set(data)
         expected_sections = set(config_types)
+        if "split_protocol" not in supplied_sections:
+            data = dict(data)
+            data["split_protocol"] = asdict(SplitProtocolConfig())
+            supplied_sections.add("split_protocol")
         # Existing checkpoints have no normalization section.
         if "normalization" not in supplied_sections:
             data = dict(data)
