@@ -540,7 +540,7 @@ Dentro de development, para cada seed 1–5, reproducir la política de scaffold
 | Calibration común | Cuantiles conformales de métodos y combinaciones ya fijados; no elegir métodos, umbrales, pesos ni hiperparámetros. |
 | Test oficial | Evaluación final una vez congelado el sistema; no seleccionar ni reajustar nada. |
 
-Reentrenar G7-A, G7-B y la mejor G7-C (DG `("rho","K")`, fuentes de curvatura CHNO, Lorentz `((2.0,1.3),)`, outlier `none`) con las configuraciones históricas explícitamente seleccionadas y guardadas, sin asumir defaults; registrar los IDs fuente. La elección de G7-B y restantes hiperparámetros se recupera de los experimentos históricos aprobados, no de test. Las nuevas ejecuciones llevan identidad experimental distinta, incluyendo protocolo versionado y digest del manifest de particiones; no alteran `graph_config_id` ni sobrescriben resultados legacy. La configuración legacy ausente en artefactos anteriores se interpreta como legacy, sin reescribir hashes.
+Reentrenar G7-A, G7-B y la mejor G7-C (DG `("rho","K")`, fuentes de curvatura CHNO, Lorentz `((2.0,1.3),)`, outlier `none`) con las configuraciones históricas explícitamente seleccionadas y guardadas, sin asumir defaults; registrar los IDs fuente. La elección de G7-B y restantes hiperparámetros se recupera de los experimentos históricos aprobados, no de test. Las nuevas ejecuciones llevan identidad experimental distinta, incluyendo protocolo versionado y digest del manifest interno completo, que enlaza el manifest externo; no alteran `graph_config_id` ni sobrescriben resultados existentes. La configuración legacy ausente en artefactos anteriores se interpreta como legacy, sin reescribir hashes.
 
 ### 14.2. Inferencia reutilizable
 
