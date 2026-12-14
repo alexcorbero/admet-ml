@@ -184,7 +184,7 @@ No:
 
 Si el artefacto de conformers no existe o es incompatible, debe detenerse explícitamente.
 
-### Grafos sin target (T16.2, implementada; aceptación pendiente)
+### Grafos sin target (T16.2, implementada y aceptada por el usuario)
 
 No inventar targets para inferencia (ni cero ni NaN). El grafo sin target no contiene `Data.y`. Los constructores de datasets exigen target por defecto y solo admiten su ausencia en modo explícito `target_key=None`. Validar targets presentes y preservar features, IDs, cache supervisado y comportamiento previo. No mezclar grafos sin target con el cache experimental de AqSolDB.
 

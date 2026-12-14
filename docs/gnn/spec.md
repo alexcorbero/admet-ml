@@ -36,7 +36,7 @@ La política histórica de comparabilidad con `03_feature_engineering.ipynb` est
 
 Todos los cálculos posteriores (pos, distancias, aristas, densidad y curvatura) utilizan la misma molécula con hidrógenos explícitos y el mismo `conf_id`. El target no interviene en la preparación química. El notebook conserva las particiones oficiales, el orden original y los metadatos de preparación.
 
-### 2.2. API compartida (T16.1, tests CI superados; revisión del usuario pendiente)
+### 2.2. API compartida (T16.1, tests CI superados y aceptada por el usuario)
 
 La política está centralizada en `src/features/conformers.py` y se reutiliza desde el notebook; podrá utilizarse posteriormente en inferencia. La API química recibe una molécula RDKit y parámetros explícitos; devuelve la molécula con un único conformero, conf_id real y metadata de método, energía, fallback y advertencias, o un fallo explícito. No requiere target ni split. La política estricta de `validate_conformer_geometry` no sustituye a la inspección legacy. No modificar la política histórica ni regenerar caches como efecto del refactor.
 
@@ -279,7 +279,7 @@ de la geometría, como distancias, Gaussian RBF, densidad y curvatura.
 
 ### `prepare_conformers.ipynb`
 
-Prepara y persiste un conformero por registro según la sección 2, con manifest y exclusiones. No construye grafos, normaliza ni entrena. T16.1 centraliza la política química compartida sin alterar este flujo; la paridad con RDKit ha superado CI; queda pendiente la aceptación del usuario.
+Prepara y persiste un conformero por registro según la sección 2, con manifest y exclusiones. No construye grafos, normaliza ni entrena. T16.1 centraliza la política química compartida sin alterar este flujo; la paridad con RDKit ha superado CI y el usuario ha aceptado la tarea.
 
 ### `07_gnn_graph_generation.ipynb`
 

@@ -179,7 +179,7 @@ validez no se transforman.
 
 Utilidades compartidas de generación, optimización, selección por conf_id real, conservación y validación de conformeros. La orquestación MMFF/UFF/fallback y la inspección legacy están centralizadas en este módulo. `validate_conformer_geometry` tiene una política más estricta y no debe sustituir la inspección legacy.
 
-T16.1: `prepare_3d_molecule` devuelve el conformero único y su metadata o un fallo estructurado; `inspect_legacy_geometry` comprueba la geometría histórica. La API no depende de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. La paridad con RDKit ha superado CI; queda pendiente la aceptación del usuario.
+T16.1: `prepare_3d_molecule` devuelve el conformero único y su metadata o un fallo estructurado; `inspect_legacy_geometry` comprueba la geometría histórica. La API no depende de TDC, target, split ni GNN. El notebook conserva la gestión de filas, metadata y persistencia. La paridad con RDKit ha superado CI y el usuario ha aceptado la tarea.
 
 ### `atom_features.py`
 
@@ -251,7 +251,7 @@ build_graph(...)
 
 Responsabilidad: componer un `torch_geometric.data.Data` a partir del conformero preparado, sin generar geometrías ni ajustar scalers.
 
-T16.2 permite omitir `y` en `build_graph(mol, conf_id, config, ...)`: no crear el campo `y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado. Los tests de integración han superado CI; queda pendiente la aceptación del usuario.
+T16.2 permite omitir `y` en `build_graph(mol, conf_id, config, ...)`: no crear el campo `y` si no existe target; validar shape, dtype y finitud cuando exista. Mantener el contrato de features, orden, graph_config_id y comportamiento supervisado. Los tests de integración han superado CI y el usuario ha aceptado la tarea.
 
 ### `normalizer.py`
 
@@ -372,7 +372,7 @@ Prepara y persiste conformeros de las particiones oficiales TDC, sin alterar sus
 - Política geométrica `legacy`: excluir coordenadas ausentes, vacías, mal dimensionadas o no finitas y distancias no finitas. Conservar con advertencia `single_atom` los monoátomos y con `close_atom_pair` los pares a menos de 0.05 Å; permitir geometrías planares. No corregir geometrías artificialmente ni eliminar fragmentos. Las distancias entre fragmentos desconectados pueden ser artificiales.
 - Conservar exactamente un conformero, su `conf_id` real, el método, energía, fallback y advertencias. Registrar las excepciones de generación/optimización/validación y las exclusiones con etapa y motivo. No añadir, eliminar ni reordenar átomos después de fijar la geometría.
 
-El notebook reutiliza la API química de `src/features/conformers.py`; la paridad de T16.1 ha superado CI; queda pendiente la aceptación del usuario.
+El notebook reutiliza la API química de `src/features/conformers.py`; la paridad de T16.1 ha superado CI y el usuario ha aceptado la tarea.
 
 Salidas: `data/conformers/aqsoldb/conformers.pkl`, `manifest.json` y `excluded.csv`. Cada registro conserva `input_row_index`, `mol_id`, `smiles`, `y`, `split`, `seed`, `mol`, `conf_id`, método, campo de fuerza, energía, fallback, advertencias y contadores atómicos. La seed de conformeros es distinta de las seeds de entrenamiento. No construye grafos, normaliza ni entrena.
 
