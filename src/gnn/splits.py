@@ -221,39 +221,140 @@ def build_internal_splits(external_manifest):
     return manifest
 
 
-def validate_external_manifest(manifest):
-    """Validate external assignment coverage, group integrity and content digest."""
+def _validate_external_semantics(manifest, verify_digest=True):
     if not isinstance(manifest, Mapping) or manifest.get("manifest_version") != 1:
         raise SplitAuditError("Unsupported external manifest.")
-    rows = manifest.get("rows")
-    partitions = manifest.get("partitions")
+    if manifest.get("protocol") != "calibrated_80_10_10" or manifest.get("external_seed") != 42:
+        raise SplitAuditError("External protocol or seed metadata is incompatible.")
+    if manifest.get("identity_policy") != "rdkit_canonical_isomeric_smiles_v1":
+        raise SplitAuditError("Unsupported external identity policy.")
+    if manifest.get("rdkit_version") != rdBase.rdkitVersion:
+        raise SplitAuditError("External manifest RDKit version mismatch.")
+    if manifest.get("algorithm") != "murcko_group_size_greedy_absolute_deviation_v1":
+        raise SplitAuditError("Unsupported external split algorithm.")
+    if manifest.get("ratios") != dict(zip(_PARTITIONS, _RATIOS)):
+        raise SplitAuditError("External split ratios mismatch.")
+    if verify_digest and _manifest_digest(manifest) != manifest.get("manifest_digest_sha256"):
+        raise SplitAuditError("External manifest digest mismatch.")
+    rows, partitions = manifest.get("rows"), manifest.get("partitions")
     if not isinstance(rows, list) or not isinstance(partitions, Mapping):
         raise SplitAuditError("External manifest rows or partitions are malformed.")
-    if _manifest_digest(manifest) != manifest.get("manifest_digest_sha256"):
-        raise SplitAuditError("External manifest digest mismatch.")
-    by_id = {}
-    group_partition = {}
+    by_id, group_partition, identities = {}, {}, {}
+    official_counts = {"train_val": 0, "test": 0}
     for row in rows:
-        if not isinstance(row, Mapping) or row.get("partition") not in (*_PARTITIONS, "test"):
+        if not isinstance(row, Mapping):
             raise SplitAuditError("Invalid row assignment in external manifest.")
-        row_id = row.get("row_id")
-        if type(row_id) is not int or row_id in by_id:
+        row_id, smiles = row.get("row_id"), row.get("smiles")
+        official, assigned = row.get("official_split"), row.get("partition")
+        expected_partition = "test" if official == "test" else None
+        if official not in ("train_val", "test") or (official == "test" and assigned != "test"):
+            raise SplitAuditError("Official split and assigned partition disagree.")
+        if official == "train_val" and assigned not in _PARTITIONS:
+            raise SplitAuditError("train_val row assigned outside development/tuning/calibration.")
+        if type(row_id) is not int or row_id < 0 or row_id in by_id:
             raise SplitAuditError("Invalid or duplicated row_id in external manifest.")
+        if not isinstance(smiles, str) or not smiles.strip():
+            raise SplitAuditError("Invalid SMILES in external manifest.")
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None or mol.GetNumAtoms() == 0:
+            raise SplitAuditError(f"Unresolvable SMILES for row_id={row_id}.")
+        identity = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+        scaffold = MurckoScaffold.GetScaffoldForMol(mol)
+        scaffold_smiles = Chem.MolToSmiles(scaffold, canonical=True, isomericSmiles=False)
+        group = "scaffold:" + scaffold_smiles if scaffold_smiles else "identity:" + identity
+        if (row.get("identity"), row.get("scaffold"), row.get("group")) != (identity, scaffold_smiles, group):
+            raise SplitAuditError("Stored identity/scaffold/group metadata mismatch.")
         by_id[row_id] = row
-        group = row.get("group")
-        if row["partition"] != "test":
-            previous = group_partition.setdefault(group, row["partition"])
-            if previous != row["partition"]:
-                raise SplitAuditError("A scaffold/identity group crosses external partitions.")
-    expected = {name: sorted(row_id for row_id, row in by_id.items()
-                              if row["partition"] == name) for name in (*_PARTITIONS, "test")}
-    if expected != {name: list(partitions.get(name, [])) for name in (*_PARTITIONS, "test")}:
+        official_counts[official] += 1
+        identities.setdefault(identity, []).append(row)
+        if official == "test":
+            continue
+        previous = group_partition.setdefault(group, assigned)
+        if previous != assigned:
+            raise SplitAuditError("A scaffold/identity group crosses external partitions.")
+    overlap = sorted(identity for identity, members in identities.items()
+                     if any(r["official_split"] == "test" for r in members)
+                     and any(r["official_split"] == "train_val" for r in members))
+    if overlap:
+        raise SplitAuditError(f"Official test overlaps train_val by identity: {overlap!r}")
+    expected = {name: sorted(rid for rid, row in by_id.items() if row["partition"] == name)
+                for name in (*_PARTITIONS, "test")}
+    if any(not isinstance(partitions.get(name), list) or partitions[name] != expected[name]
+           for name in expected):
         raise SplitAuditError("External partition lists do not match row assignments.")
-    if any(not expected[name] for name in (*_PARTITIONS, "test")):
+    if any(not expected[name] for name in expected):
         raise SplitAuditError("External manifest contains an empty partition.")
-    if manifest.get("audit", {}).get("test_train_val_identity_overlap"):
-        raise SplitAuditError("External manifest records identity contamination.")
+    train_rows = [r for r in rows if r["official_split"] == "train_val"]
+    test_rows = [r for r in rows if r["official_split"] == "test"]
+    duplicates = lambda rr: {identity: sorted(r["row_id"] for r in members)
+        for identity, members in sorted(_group_identity_rows(rr).items()) if len(members) > 1}
+    audit = manifest.get("audit")
+    if not isinstance(audit, Mapping):
+        raise SplitAuditError("External audit metadata is missing.")
+    if audit.get("duplicate_train_val_identities") != duplicates(train_rows):
+        raise SplitAuditError("train_val duplicate audit mismatch.")
+    if audit.get("duplicate_test_identities") != duplicates(test_rows):
+        raise SplitAuditError("test duplicate audit mismatch.")
+    if audit.get("test_train_val_identity_overlap") != []:
+        raise SplitAuditError("Manifest audit records test contamination.")
+    if audit.get("independent_evaluation_verified") is not False:
+        raise SplitAuditError("Test independence cannot be certified by this manifest.")
+    actual = {name: len(expected[name]) for name in _PARTITIONS}
+    total_train = official_counts["train_val"]
+    target = {name: total_train * ratio for name, ratio in zip(_PARTITIONS, _RATIOS)}
+    if manifest.get("actual_rows") != actual or manifest.get("target_rows") != target:
+        raise SplitAuditError("External size metadata mismatch.")
+    deviation = {name: actual[name] - target[name] for name in _PARTITIONS}
+    if manifest.get("row_deviation") != deviation:
+        raise SplitAuditError("External row deviation metadata mismatch.")
+    source_rows = [{key: row[key] for key in ("row_id", "smiles", "official_split")}
+                   for row in sorted(rows, key=lambda x: x["row_id"])]
+    if manifest.get("source_digest_sha256") != _digest(source_rows):
+        raise SplitAuditError("External source digest mismatch.")
     return True
+
+
+def _group_identity_rows(rows):
+    grouped = defaultdict(list)
+    for row in rows:
+        grouped[row["identity"]].append(row)
+    return grouped
+
+
+def validate_external_manifest(manifest):
+    """Validate external assignment coverage, group integrity and content digest."""
+    return _validate_external_semantics(manifest)
+
+
+def save_external_manifest(manifest, path):
+    """Save a validated frozen external manifest without replacing other content."""
+    from pathlib import Path
+    validate_external_manifest(manifest)
+    target = Path(path)
+    content = json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=False,
+                         allow_nan=False) + "\n"
+    if target.exists():
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise FileExistsError(f"Refusing to overwrite unreadable manifest: {target}") from exc
+        if existing != manifest:
+            raise FileExistsError(f"Refusing to overwrite frozen manifest: {target}")
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return target
+
+
+def load_external_manifest(path):
+    """Load a frozen external manifest and verify its semantic integrity."""
+    from pathlib import Path
+    try:
+        manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SplitAuditError("Could not load external manifest JSON.") from exc
+    validate_external_manifest(manifest)
+    return manifest
 
 
 def validate_internal_manifest(manifest, external_manifest):
@@ -261,6 +362,12 @@ def validate_internal_manifest(manifest, external_manifest):
     validate_external_manifest(external_manifest)
     if not isinstance(manifest, Mapping) or manifest.get("manifest_version") != 1:
         raise SplitAuditError("Unsupported internal manifest.")
+    if (manifest.get("protocol") != "calibrated_80_10_10"
+            or manifest.get("internal_algorithm") != "murcko_group_size_greedy_seeded_absolute_deviation_v1"
+            or manifest.get("identity_policy") != external_manifest.get("identity_policy")
+            or manifest.get("rdkit_version") != external_manifest.get("rdkit_version")
+            or manifest.get("ratios") != dict(zip(_INTERNAL_PARTITIONS, _INTERNAL_RATIOS))):
+        raise SplitAuditError("Internal protocol, algorithm, ratios, or provenance mismatch.")
     if _manifest_digest(manifest) != manifest.get("manifest_digest_sha256"):
         raise SplitAuditError("Internal manifest digest mismatch.")
     if manifest.get("external_manifest_digest_sha256") != external_manifest["manifest_digest_sha256"]:
@@ -280,6 +387,10 @@ def validate_internal_manifest(manifest, external_manifest):
         train, validation = parts.get("train"), parts.get("validation")
         if not isinstance(train, list) or not isinstance(validation, list):
             raise SplitAuditError(f"Malformed partitions for seed {seed}.")
+        if any(type(rid) is not int or rid < 0 for rid in train + validation):
+            raise SplitAuditError(f"Invalid row_id for seed {seed}.")
+        if len(set(train + validation)) != len(train) + len(validation):
+            raise SplitAuditError(f"Duplicate row_id for seed {seed}.")
         if not train or not validation or set(train) & set(validation):
             raise SplitAuditError(f"Empty or overlapping internal partitions for seed {seed}.")
         if set(train) | set(validation) != set(dev):
@@ -299,8 +410,12 @@ def validate_internal_manifest(manifest, external_manifest):
         if dict(split["group_assignment"]) != expected_assignment:
             raise SplitAuditError(f"Group assignment metadata mismatch for seed {seed}.")
         actual = {"train": len(train), "validation": len(validation)}
-        if split.get("actual_rows") != actual:
+        target = {name: len(dev) * ratio for name, ratio in zip(_INTERNAL_PARTITIONS, _INTERNAL_RATIOS)}
+        deviation = {name: actual[name] - target[name] for name in _INTERNAL_PARTITIONS}
+        if split.get("actual_rows") != actual or split.get("target_rows") != target:
             raise SplitAuditError(f"Partition size metadata mismatch for seed {seed}.")
+        if split.get("row_deviation") != deviation:
+            raise SplitAuditError(f"Partition deviation metadata mismatch for seed {seed}.")
     return True
 
 
@@ -354,3 +469,13 @@ def intersect_internal_split_cache(manifest, seed, cache_row_ids, external_manif
                    "used_row_ids": [row_id for row_id in ids if row_id in cache_set],
                    "excluded_row_ids": [row_id for row_id in ids if row_id not in cache_set]}
             for name, ids in split.items()}
+
+
+def count_distinct_internal_splits(manifest, external_manifest):
+    """Report unique train/validation assignment signatures across seeds 1–5."""
+    validate_internal_manifest(manifest, external_manifest)
+    signatures = {tuple(manifest["splits"][str(seed)]["partitions"]["validation"])
+                  for seed in _INTERNAL_SEEDS}
+    return {"distinct_split_count": len(signatures), "seed_count": len(_INTERNAL_SEEDS),
+            "seed_assignments": {str(seed): manifest["splits"][str(seed)]["partitions"]
+                                 for seed in _INTERNAL_SEEDS}}

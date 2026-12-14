@@ -9,7 +9,7 @@ from pathlib import Path
 from src.gnn.splits import (
     SplitAuditError, build_external_split, build_internal_splits,
     intersect_internal_split_cache, load_internal_manifest, save_internal_manifest,
-    validate_internal_manifest,
+    validate_internal_manifest, count_distinct_internal_splits, _manifest_digest,
 )
 
 
@@ -56,11 +56,15 @@ class InternalSplitTests(unittest.TestCase):
             save_internal_manifest(manifest, path, self.external)
             self.assertEqual(load_internal_manifest(path, self.external), manifest)
             changed = copy.deepcopy(manifest)
-            changed["internal_algorithm"] = "different"
-            from src.gnn.splits import _manifest_digest
+            changed["splits"]["1"]["partitions"]["train"][0] += 1000
             changed["manifest_digest_sha256"] = _manifest_digest(changed)
-            with self.assertRaises(FileExistsError):
+            with self.assertRaises(SplitAuditError):
                 save_internal_manifest(changed, path, self.external)
+            changed = copy.deepcopy(manifest)
+            changed["internal_algorithm"] = "different"
+            changed["manifest_digest_sha256"] = _manifest_digest(changed)
+            with self.assertRaises(SplitAuditError):
+                validate_internal_manifest(changed, self.external)
 
     def test_digest_and_assignment_tampering_are_rejected(self):
         manifest = build_internal_splits(self.external)
@@ -102,6 +106,14 @@ class InternalSplitTests(unittest.TestCase):
         invalid["manifest_digest_sha256"] = _manifest_digest(invalid)
         with self.assertRaises(SplitAuditError):
             validate_internal_manifest(invalid, self.external)
+
+    def test_split_diversity_diagnostic_reports_unique_assignments(self):
+        manifest = build_internal_splits(self.external)
+        result = count_distinct_internal_splits(manifest, self.external)
+        expected = len({tuple(manifest["splits"][str(seed)]["partitions"]["validation"])
+                        for seed in range(1, 6)})
+        self.assertEqual(result["distinct_split_count"], expected)
+        self.assertEqual(result["seed_count"], 5)
 
 
 if __name__ == "__main__":

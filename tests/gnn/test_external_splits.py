@@ -1,7 +1,10 @@
 """T17.2 external split invariants using real RDKit molecules."""
 
 import unittest
-from src.gnn.splits import SplitAuditError, build_external_split
+import copy
+import tempfile
+from pathlib import Path
+from src.gnn.splits import (SplitAuditError, build_external_split, load_external_manifest, save_external_manifest, validate_external_manifest, _manifest_digest)
 
 
 class ProtectedRow(dict):
@@ -92,6 +95,47 @@ class ExternalSplitTests(unittest.TestCase):
         result = build_external_split(train, [row(100, "[He]")])
         self.assertEqual(result["actual_rows"],
                          {"development": 80, "tuning": 10, "calibration": 10})
+
+    def test_external_persist_roundtrip_and_semantic_tampering(self):
+        manifest = build_external_split(self.train, self.test)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "external.json"
+            save_external_manifest(manifest, path)
+            self.assertEqual(load_external_manifest(path), manifest)
+            changed = copy.deepcopy(manifest)
+            changed["audit"]["prior_test_use_evidence"] = "different evidence"
+            changed["manifest_digest_sha256"] = _manifest_digest(changed)
+            with self.assertRaises(FileExistsError):
+                save_external_manifest(changed, path)
+        mutations = []
+        m = copy.deepcopy(manifest); m["protocol"] = "legacy"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["external_seed"] = 1; mutations.append(m)
+        m = copy.deepcopy(manifest); m["ratios"]["tuning"] = 0.2; mutations.append(m)
+        m = copy.deepcopy(manifest); m["identity_policy"] = "wrong"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["rows"][0]["official_split"] = "test"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["rows"][0]["partition"] = "test"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["rows"][0]["identity"] = "fake"; mutations.append(m)
+        m = copy.deepcopy(manifest); m["audit"]["duplicate_train_val_identities"] = {}; mutations.append(m)
+        m = copy.deepcopy(manifest); m["actual_rows"]["development"] += 1; mutations.append(m)
+        for bad in mutations:
+            bad["manifest_digest_sha256"] = _manifest_digest(bad)
+            with self.subTest(change=bad):
+                with self.assertRaises(SplitAuditError):
+                    validate_external_manifest(bad)
+
+    def test_real_identity_contamination_detected_after_digest_recalculation(self):
+        manifest = build_external_split(self.train, self.test)
+        bad = copy.deepcopy(manifest)
+        train_row = next(r for r in bad["rows"] if r["official_split"] == "train_val")
+        test_row = next(r for r in bad["rows"] if r["official_split"] == "test")
+        train_row["smiles"] = test_row["smiles"]
+        from src.gnn.splits import _digest
+        bad["source_digest_sha256"] = _digest([{
+            "row_id": r["row_id"], "smiles": r["smiles"], "official_split": r["official_split"]
+        } for r in sorted(bad["rows"], key=lambda x:x["row_id"])])
+        bad["manifest_digest_sha256"] = _manifest_digest(bad)
+        with self.assertRaises(SplitAuditError):
+            validate_external_manifest(bad)
 
 
 if __name__ == "__main__":
